@@ -3,8 +3,10 @@ using SpaceBattle.Lib.Command;
 
 namespace SpaceBattle.Tests;
 
-public class SnapshotPositionsCommandTests
+public class SnapshotPositionsCommandTests : ScopedTest
 {
+    public SnapshotPositionsCommandTests() => new PositionSnapshot().Register();
+
     [Fact]
     public void Execute_SavesPositionsToIoC()
     {
@@ -14,10 +16,7 @@ public class SnapshotPositionsCommandTests
         var obj = new Dictionary<string, object> { ["Position"] = new Vector(1, 2) };
         registry[objId] = obj;
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry", (Func<object[], object>)(_ => registry)).Execute();
-
-        Dictionary<Guid, Vector>? snapshot = null;
-        Ioc.Resolve<ICommand>("IoC.Register", "Collision.Snapshot", (Func<object[], object>)(args => snapshot = (Dictionary<Guid, Vector>)args[0])).Execute();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry", (Func<object[], object>)(_ => registry)).Execute();
 
         var command = new SnapshotPositionsCommand();
 
@@ -25,8 +24,13 @@ public class SnapshotPositionsCommandTests
         command.Execute();
 
         // Assert
-        snapshot = Ioc.Resolve<Dictionary<Guid, Vector>>("Collision.Snapshot");
+        var snapshot = Ioc.Resolve<Dictionary<Guid, Vector>>("Collision.Snapshot");
         Assert.NotNull(snapshot);
+        Assert.Equal(new Vector(1, 2), snapshot[objId]);
+
+        obj["Position"] = new Vector(4, 5);
+        command.Execute();
+        Assert.Equal(new Vector(4, 5), Ioc.Resolve<Dictionary<Guid, Vector>>("Collision.Snapshot")[objId]);
         Assert.Equal(new Vector(1, 2), snapshot[objId]);
     }
 
@@ -38,7 +42,7 @@ public class SnapshotPositionsCommandTests
         var obj = new Dictionary<string, object> { ["Name"] = "NoPosition" };
         registry[objId] = obj;
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry", (Func<object[], object>)(_ => registry)).Execute();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry", (Func<object[], object>)(_ => registry)).Execute();
 
         var command = new SnapshotPositionsCommand();
 

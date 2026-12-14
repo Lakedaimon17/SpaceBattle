@@ -8,6 +8,7 @@ public class VectorTest
     public void Constructor_WithEmptyArray_ThrowsArgumentException()
     {
         Assert.Throws<ArgumentException>(() => new Vector());
+        Assert.Throws<ArgumentException>(() => new Vector(null));
     }
 
     [Fact]

@@ -4,7 +4,7 @@ namespace SpaceBattle.Lib
     {
         public void Execute()
         {
-            Ioc.Resolve<ICommand>("IoC.Register", "Commands.Move", (object[] args) =>
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Commands.Move", (object[] args) =>
                 {
                     var movingObject = args[0];
                     var movable = Ioc.Resolve<IMovingObject>("Adapters.IMovingObject", movingObject);

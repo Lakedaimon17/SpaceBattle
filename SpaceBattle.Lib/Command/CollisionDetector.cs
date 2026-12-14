@@ -5,8 +5,14 @@
         public static bool CheckCollision(
             Vector start1, Vector end1, IReadOnlyList<Circle> circles1,
             Vector start2, Vector end2, IReadOnlyList<Circle> circles2,
+            double dt = 1.0) => FirstContact(start1, end1, circles1, start2, end2, circles2, dt).HasValue;
+
+        internal static double? FirstContact(
+            Vector start1, Vector end1, IReadOnlyList<Circle> circles1,
+            Vector start2, Vector end2, IReadOnlyList<Circle> circles2,
             double dt = 1.0)
         {
+            double? first = null;
             foreach (var c1 in circles1)
             {
                 foreach (var c2 in circles2)
@@ -20,18 +26,16 @@
                     double e2x = end2.Coordinates[0] + c2.Center.Coordinates[0];
                     double e2y = end2.Coordinates[1] + c2.Center.Coordinates[1];
 
-                    if (SweptCircleIntersection(s1x, s1y, e1x, e1y, c1.Radius,
-                                                s2x, s2y, e2x, e2y, c2.Radius, dt))
-                    {
-                        return true;
-                    }
+                    var time = SweptCircleIntersection(s1x, s1y, e1x, e1y, c1.Radius,
+                        s2x, s2y, e2x, e2y, c2.Radius, dt);
+                    if (time.HasValue) first = Math.Min(time.Value, first ?? dt);
                 }
             }
 
-            return false;
+            return first;
         }
 
-        private static bool SweptCircleIntersection(
+        private static double? SweptCircleIntersection(
             double a0x, double a0y, double a1x, double a1y, double ra,
             double b0x, double b0y, double b1x, double b1y, double rb,
             double dt)
@@ -48,23 +52,20 @@
 
             if (Math.Abs(a) < 1e-10)
             {
-                return c <= 0;
+                return c <= 0 ? 0 : null;
             }
 
             double disc = b * b - 4 * a * c;
             if (disc < 0)
             {
-                return false;
+                return null;
             }
 
-            double t1 = (-b - Math.Sqrt(disc)) / (2 * a);
-            double t2 = (-b + Math.Sqrt(disc)) / (2 * a);
-            if (t1 > t2)
-            {
-                (t1, t2) = (t2, t1);
-            }
+            double sqrtDiscriminant = Math.Sqrt(disc);
+            double t1 = (-b - sqrtDiscriminant) / (2 * a);
+            double t2 = (-b + sqrtDiscriminant) / (2 * a);
 
-            return t1 <= dt && t2 >= 0;
+            return t1 <= dt && t2 >= 0 ? Math.Max(0, t1) : null;
         }
     }
 }

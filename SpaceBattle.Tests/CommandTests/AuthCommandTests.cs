@@ -6,7 +6,7 @@ using SpaceBattle.Lib.Interfaces;
 
 namespace SpaceBattle.Tests.CommandTests
 {
-    public class AuthCommandTests
+    public class AuthCommandTests : ScopedTest
     {
         [Fact]
         public void AuthCommand_Successfully_Authorizes()
@@ -14,7 +14,7 @@ namespace SpaceBattle.Tests.CommandTests
             var subjectId = "player1";
             var action = "Move";
             var objectId = "ship1";
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.Check",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.Check",
                 new Func<object[], object>((object[] args) => (object)true)).Execute();
 
             var authCommand = new AuthCommand(subjectId, action, objectId);
@@ -27,19 +27,17 @@ namespace SpaceBattle.Tests.CommandTests
             var subjectId = "player1";
             var action = "Move";
             var objectId = "ship1";
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.Check",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.Check",
                 new Func<object[], object>((object[] args) => (object)false)).Execute();
 
             var authCommand = new AuthCommand(subjectId, action, objectId);
             var exception = Assert.Throws<UnauthorizedAccessException>(() => authCommand.Execute());
-            Assert.Equal("Игрок не имеет прав совершать действие над этим обьектом", exception.Message);
+            Assert.Equal("Игрок не имеет прав совершать действие над этим объектом", exception.Message);
         }
 
         [Fact]
         public void AuthCommand_Throws_When_AuthCheck_Not_Registered()
         {
-            Ioc.Unregister("Authorization.Check");
-            
             var subjectId = "player1";
             var action = "Move";
             var objectId = "ship1";
@@ -57,7 +55,7 @@ namespace SpaceBattle.Tests.CommandTests
             string? capturedAction = null;
             string? capturedObjectId = null;
 
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.Check",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.Check",
                 new Func<object[], object>((object[] args) =>
                 {
                     capturedSubjectId = (string)args[0];

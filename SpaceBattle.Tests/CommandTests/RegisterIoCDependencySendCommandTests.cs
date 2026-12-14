@@ -3,7 +3,7 @@ using SpaceBattle.Lib;
 using SpaceBattle.Lib.Command;
 using SpaceBattle.Lib.Interfaces;
 
-public class RegisterIoCDependencySendCommandTests
+public class RegisterIoCDependencySendCommandTests : ScopedTest
 {
     [Fact]
     public void RegisterIoCDependencySendCommand_Should_Resolve_SendCommand()

@@ -4,23 +4,21 @@ using SpaceBattle.Lib.Command;
 
 namespace SpaceBattle.Tests;
 
-public class CollisionCheckCommandTests
+public class CollisionCheckCommandTests : ScopedTest
 {
     private readonly Dictionary<Guid, IDictionary<string, object>> _registry;
 
     public CollisionCheckCommandTests()
     {
-        new InitScopeBasedIoCImplementationCommand().Execute();
-
         _registry = new Dictionary<Guid, IDictionary<string, object>>();
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry",
             (Func<object[], object>)(_ => _registry)).Execute();
 
         // Регистрируем обработчик коллизий
-        Ioc.Resolve<ICommand>("IoC.Register", "Collision.Handle",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Handle",
             (Func<object[], object>)(args => new DestroyObjectsCommand((Guid)args[0], (Guid)args[1]))).Execute();
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry.Delete",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry.Delete",
             (Func<object[], object>)(args => new Mock<ICommand>().Object)).Execute();
     }
 
@@ -43,7 +41,7 @@ public class CollisionCheckCommandTests
         };
 
         var shapesRegistered = false;
-        Ioc.Resolve<ICommand>("IoC.Register", "Collision.Shape",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Shape",
             (Func<object[], object>)(args =>
             {
                 shapesRegistered = !shapesRegistered;
@@ -63,6 +61,7 @@ public class CollisionCheckCommandTests
     [Fact]
     public void Execute_CollisionDetected_CallsHandler()
     {
+        using var entered = GameScopes.Enter(GameScopes.Create());
         // Arrange
         var id = Guid.NewGuid();
         var otherId = Guid.NewGuid();
@@ -79,13 +78,13 @@ public class CollisionCheckCommandTests
             ["Position"] = new Vector(0, 0)
         };
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Collision.Shape",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Shape",
             (Func<object[], object>)(args =>
             {
                 return new List<Circle> { new Circle(new Vector(0, 0), 1.0) }.AsReadOnly();
             })).Execute();
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Collision.Handle",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Handle",
             (Func<object[], object>)(args =>
             {
                 handlerCalled = true;

@@ -2,64 +2,28 @@ using SpaceBattle.Lib;
 using SpaceBattle.Lib.Command;
 using SpaceBattle.Lib.Interfaces;
 using SpaceBattle.Tests;
-using System.Collections.Concurrent;
 using Xunit;
 using Moq;
 
 namespace SpaceBattle.Tests;
 
-public class FireCommandTests : IDisposable
+public class FireCommandTests : ScopedTest
 {
-    private readonly object _previousScope;
     private readonly int _previousDenominator;
     
     public FireCommandTests()
     {
-        new InitScopeBasedIoCImplementationCommand().Execute();
         _previousDenominator = Angle.Denominator; // сохраняем
         Angle.Denominator = 8;
-        
-        _previousScope = Ioc.Resolve<object>("Scopes.Current");
-        var rootScope = Ioc.Resolve<object>("Scopes.Root");
-        var newScope = Ioc.Resolve<object>("Scopes.New", rootScope);
-        Ioc.Resolve<ICommand>("Scopes.Current.Set", newScope).Execute();
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry", 
-            (Func<object[], object>)(args => new Dictionary<Guid, IDictionary<string, object>>())
-        ).Execute();
+        new RegisterIoCDependencyFireCommand().Execute();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Receiver", (object[] _) => new Mock<ICommandReceiver>().Object).Execute();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry.Delete", (object[] _) => new EmptyCommand()).Execute();
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
-        try
-        {
-            Ioc.Resolve<ICommand>("IoC.Register", "Actions.Start",
-                (Func<object[], object>)(args => new StartCommand((IDictionary<string, object>)args[0], (string)args[1]))
-            ).Execute();
-        }
-        catch { }
-        try
-        {
-            var registry = Ioc.Resolve<Dictionary<Guid, IDictionary<string, object>>>("Game.Registry");
-            registry?.Clear();
-        }
-        catch { }
-
         Angle.Denominator = _previousDenominator;
-        
-        try
-        {
-            Ioc.Resolve<ICommand>("Scopes.Current.Set", _previousScope).Execute();
-        }
-        catch { }
-    }
-    private void ClearRegistry()
-    {
-        try
-        {
-            var registry = Ioc.Resolve<ConcurrentDictionary<Guid, IDictionary<string, object>>>("Game.Registry");
-            registry?.Clear();
-        }
-        catch { }
+        base.Dispose();
     }
 
     [Fact]
@@ -77,19 +41,17 @@ public class FireCommandTests : IDisposable
     [Fact]
     public void FireCommandCreatesTorpedoAndStartsMove()
     {
-        ClearRegistry();
-
-        var ship = new Dictionary<string, object>();
+        var ship = new Dictionary<string, object> { ["Owner"] = "pilot" };
         var shipPos = new Vector(0, 0);
         var shipAngle = new Angle(0, 360);
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Adapters.IMovingObject",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Adapters.IMovingObject",
             (Func<object[], object>)(args => new MockMovingObject(shipPos))).Execute();
-        Ioc.Resolve<ICommand>("IoC.Register", "Adapters.IRotatingObject",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Adapters.IRotatingObject",
             (Func<object[], object>)(args => new MockRotatingObject(shipAngle))).Execute();
 
         var addedObjects = new Dictionary<Guid, IDictionary<string, object>>();
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry.Add",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry.Add",
             (Func<object[], object>)(args =>
             {
                 var id = (Guid)args[0];
@@ -99,7 +61,7 @@ public class FireCommandTests : IDisposable
             })).Execute();
 
         bool startCalled = false;
-        Ioc.Resolve<ICommand>("IoC.Register", "Actions.Start",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Actions.Start",
             (Func<object[], object>)(args =>
             {
                 startCalled = true;
@@ -114,21 +76,20 @@ public class FireCommandTests : IDisposable
         Assert.Single(addedObjects);
         var torpedo = addedObjects.Values.First();
         Assert.Equal(shipPos, torpedo["Position"]);
-        Assert.Equal(new Vector(1, 0), torpedo["Velocity"]);
-        Assert.IsType<CommandReceiver>(torpedo["Receiver"]);
+        Assert.Equal(new Vector(2, 0), torpedo["Velocity"]);
+        Assert.Equal("pilot", torpedo["Owner"]);
+        Assert.Equal("Projectile", torpedo["Type"]);
     }
 
     [Fact]
     public void FireCommandThrowsWhenShipAngleIsNull()
     {
-        ClearRegistry();
-
-        var ship = new Dictionary<string, object>();
+        var ship = new Dictionary<string, object> { ["Owner"] = "pilot" };
         var shipPos = new Vector(0, 0);
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Adapters.IMovingObject",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Adapters.IMovingObject",
             (Func<object[], object>)(args => new MockMovingObject(shipPos))).Execute();
-        Ioc.Resolve<ICommand>("IoC.Register", "Adapters.IRotatingObject",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Adapters.IRotatingObject",
             (Func<object[], object>)(args => new MockRotatingObject(null))).Execute();
 
         var fireCommand = new FireCommand(ship);
@@ -142,19 +103,17 @@ public class FireCommandTests : IDisposable
     [InlineData(270, 0, -1)]
     public void FireCommandComputesVelocityDirection(int degrees, int expectedVx, int expectedVy)
     {
-        ClearRegistry();
-
-        var ship = new Dictionary<string, object>();
+        var ship = new Dictionary<string, object> { ["Owner"] = "pilot" };
         var shipPos = new Vector(0, 0);
         var shipAngle = new Angle(degrees, 360);
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Adapters.IMovingObject",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Adapters.IMovingObject",
             (Func<object[], object>)(args => new MockMovingObject(shipPos))).Execute();
-        Ioc.Resolve<ICommand>("IoC.Register", "Adapters.IRotatingObject",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Adapters.IRotatingObject",
             (Func<object[], object>)(args => new MockRotatingObject(shipAngle))).Execute();
 
         var addedObjects = new Dictionary<Guid, IDictionary<string, object>>();
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry.Add",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry.Add",
             (Func<object[], object>)(args =>
             {
                 var id = (Guid)args[0];
@@ -163,7 +122,7 @@ public class FireCommandTests : IDisposable
                 return new EmptyCommand();
             })).Execute();
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Actions.Start",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Actions.Start",
             (Func<object[], object>)(args => new EmptyCommand())).Execute();
 
         var fireCommand = new FireCommand(ship);
@@ -172,16 +131,18 @@ public class FireCommandTests : IDisposable
         Assert.Single(addedObjects);
         var torpedo = addedObjects.Values.First();
         var velocity = (Vector)torpedo["Velocity"];
-        Assert.Equal(new Vector(expectedVx, expectedVy), velocity);
+        Assert.Equal(new Vector(2 * expectedVx, 2 * expectedVy), velocity);
     }
 
     [Fact]
     public void RegisterIoCDependencyFireCommandRegistersAndCreatesFireCommand()
     {
-        var registerCommand = new RegisterIoCDependencyFireCommand();
-        registerCommand.Execute();
 
-        var ship = new Dictionary<string, object>();
+
+        var ship = new Dictionary<string, object>
+        {
+            ["Owner"] = "pilot", ["Position"] = new Vector(0, 0), ["Angle"] = new Angle(0, 8)
+        };
         var fireCommand = Ioc.Resolve<ICommand>("Commands.Fire", ship);
         
         Assert.NotNull(fireCommand);

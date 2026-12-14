@@ -6,4 +6,14 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Reference Include="core">
+      <HintPath>../Common/core.dll</HintPath>
+    </Reference>
+    <Reference Include="scopes">
+      <HintPath>../Common/scopes.dll</HintPath>
+    </Reference>
+    <Using Include="App.Ioc" Alias="Ioc" />
+  </ItemGroup>
+
 </Project>

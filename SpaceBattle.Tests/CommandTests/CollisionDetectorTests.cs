@@ -6,6 +6,16 @@ namespace SpaceBattle.Tests;
 public class CollisionDetectorTests
 {
 
+    [Theory]
+    [InlineData(0, 5)] // parallel to the stationary target's row, outside its radius
+    [InlineData(5, 0)] // moving away from a target it passed before the interval
+    public void MovingAwayOrPassingWideDoesNotHit(int x, int y)
+    {
+        var circles = new[] { new Circle(new Vector(0, 0), 1) };
+        Assert.False(CollisionDetector.CheckCollision(new Vector(x, y), new Vector(x + 2, y), circles,
+            new Vector(0, 0), new Vector(0, 0), circles));
+    }
+
     [Fact]
     public void CheckCollision_SameCircle_WithOffsetCenters()
     {

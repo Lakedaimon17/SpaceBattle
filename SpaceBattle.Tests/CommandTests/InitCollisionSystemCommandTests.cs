@@ -3,12 +3,11 @@ using SpaceBattle.Lib.Command;
 
 namespace SpaceBattle.Tests;
 
-public class InitCollisionSystemCommandTests
+public class InitCollisionSystemCommandTests : ScopedTest
 {
     [Fact]
     public void Execute_CreatesCollisionDataFile()
     {
-        new InitScopeBasedIoCImplementationCommand().Execute();
         string jsonPath = "collision_data.json";
         if (File.Exists(jsonPath))
         {
@@ -29,7 +28,6 @@ public class InitCollisionSystemCommandTests
     [Fact]
     public void Execute_RegistersAllDependencies()
     {
-        new InitScopeBasedIoCImplementationCommand().Execute();
         var initCmd = new InitCollisionSystemCommand();
 
         initCmd.Execute();
@@ -39,6 +37,7 @@ public class InitCollisionSystemCommandTests
 
         var grid = Ioc.Resolve<SpatialGrid>("Collision.Grid");
         Assert.NotNull(grid);
+        Assert.Same(grid, Ioc.Resolve<SpatialGrid>("Collision.Grid"));
 
         var snapshotCmd = Ioc.Resolve<ICommand>("Collision.SnapshotPositions");
         Assert.NotNull(snapshotCmd);

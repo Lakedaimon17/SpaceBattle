@@ -4,7 +4,7 @@ public class RegisterIoCDependencyMacroCommand : ICommand
 {
     public void Execute()
     {
-        Ioc.Resolve<ICommand>(
+        Ioc.Resolve<App.ICommand>(
             "IoC.Register",
             "Commands.Macro",
             (Func<object[], object>)(args =>

@@ -17,7 +17,7 @@ namespace SpaceBattle.Lib.Command
         public void Execute()
         {
             _stopwatch.Reset();
-            Ioc.Resolve<ICommand>("Scopes.Current.Set", _scope).Execute();
+            using var entered = GameScopes.Enter(_scope);
 
             var commandsTime = Ioc.Resolve<TimeSpan>("Command.Time");
 
@@ -25,15 +25,23 @@ namespace SpaceBattle.Lib.Command
             {
                 _stopwatch.Start();
                 var cmd = Ioc.Resolve<ICommand>("Game.Queue.Take");
-                try
-                {
-                    cmd.Execute();
-                }
-                catch (Exception ex)
-                {
-                    Ioc.Resolve<ICommand>("ExceptionHandler", ex, cmd).Execute();
-                }
+                ExecuteCommand(cmd);
                 _stopwatch.Stop();
+            }
+        }
+
+        internal static Exception? ExecuteCommand(ICommand command, Action? rollback = null)
+        {
+            try
+            {
+                command.Execute();
+                return null;
+            }
+            catch (Exception error)
+            {
+                rollback?.Invoke();
+                Ioc.Resolve<ICommand>("ExceptionHandler", error, command).Execute();
+                return error;
             }
         }
     }
