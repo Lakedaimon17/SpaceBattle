@@ -221,6 +221,22 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 
 **Проверка.** [GameCodecTests](SpaceBattle.Tests/Integration/GameCodecTests.cs) · `InvalidUtf8IsAFormatError` и `RejectsMalformedOrAmbiguousInput` получают `FormatException`.
 
+### G25. Параметры выданного приказа меняют сохранённый ответ
+
+**Причина.** У `PlayerOrder` поле `Parameters` содержит массив. Если выдать исходный приказ, присваивание `answer.Order.Parameters[0] = "Fire"` меняет и сохранённый `Start.Move`. Обёртка только для чтения защищает список ответов, но оставляет массив доступным.
+
+**Решение.** [StepAnswer](SpaceBattle.Lib/Endpoint/StepReceiver.cs) копирует массив при сохранении приказа и при выдаче. В параметрах v1 используются строки, идентификаторы и числа.
+
+**Проверка.** [StepReceiverTests](SpaceBattle.Tests/Integration/StepReceiverTests.cs) · `TwoDecodedOrdersKeepThePublishedStateAndAreClaimedOnceInAssignmentOrder`. После правки выданного массива повторное чтение возвращает `Move`.
+
+### G26. Подключаемое действие получает аргументы другой команды
+
+**Причина.** Правило `Scan` может использовать `parameters.action` как обычное значение. Выбор преобразователя по этому полю для всех приказов приводил к вызову преобразователя `Move` и потере параметра дальности.
+
+**Решение.** [StepActions](SpaceBattle.Lib/Composition/StepActions.cs) читает имя вложенного действия только для `Start` и `Stop`. Остальные приказы используют своё имя.
+
+**Проверка.** [StepReceiverTests](SpaceBattle.Tests/Integration/StepReceiverTests.cs) · `AnIndependentActionInOneBattleDoesNotConstructCommandsOrWakeTheOther`. В игре с модулем радара приказ `Scan` получает аргумент 4. В соседней игре такое действие отклоняется.
+
 ## Как обновлять
 
 При обнаружении подтверждённой ошибки агент обновляет этот файл в той же задаче. Для повторного случая дополни существующую запись новым условием или проверкой. Для новой причины возьми следующий свободный номер `GNN`. Сохраняй номера при перестановке записей.

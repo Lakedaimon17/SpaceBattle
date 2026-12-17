@@ -21,6 +21,7 @@ public sealed class LocalParticipation
             var accounts = new MemoryPlayerIdentity();
             Ioc.Resolve<App.ICommand>("IoC.Register", "Participation.Identity",
                 (object[] _) => accounts).Execute();
+            LocalGameComposition.Register("Step.Clock", _ => TimeProvider.System);
             ProgramValidators.RegisterDefaults();
             BattleRules.RegisterDefaults();
             Matchmaking.RegisterDefaults(ReadMeetings, CanDecline);
@@ -146,6 +147,7 @@ public sealed class LocalParticipation
     {
         var rules = BattleRules.Prepare(assignment.Configuration);
         var configureFleets = Ioc.Resolve<Action<BattleAssignment>>("Participation.CreateGame");
+        var clock = Ioc.Resolve<TimeProvider>("Step.Clock");
         Games.Create(assignment.GameId, () =>
         {
             LocalGameComposition.Register("Participation.Assignment", _ =>
@@ -155,9 +157,42 @@ public sealed class LocalParticipation
                 _results.Capture(assignment, tick);
                 RetryResult(assignment.GameId);
             }));
+            RegisterSteps(assignment, clock);
             rules.Configure();
             configureFleets(assignment);
         });
+    }
+
+    private void RegisterSteps(BattleAssignment assignment, TimeProvider clock)
+    {
+        var actions = new StepActions(assignment.Configuration);
+        LocalGameComposition.Register("Step.Action", _ => actions);
+
+        PlayerOrder? Prepare(PlayerContext context, GameReply reply)
+        {
+            using var entered = Games.Enter(assignment.GameId);
+            var order = Ioc.Resolve<StepActions>("Step.Action").Prepare(context, reply);
+            if (order is not null) PrepareOrder(assignment, order);
+            return order;
+        }
+
+        StepReceiver? current = null;
+        LocalGameComposition.Register("Step.Receiver", args =>
+        {
+            var tick = Ioc.Resolve<BattleTick>("Battle.Tick");
+            tick.CheckActive();
+            if (current?.Number != tick.Published.Number)
+                current = new StepReceiver(assignment, tick, clock, (TimeSpan)args[0], RequirePlayer, Prepare);
+            return current;
+        });
+    }
+
+    public StepReceiver OpenStep(Guid gameId, TimeSpan window)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+        using var entered = Games.Enter(gameId);
+        Ioc.Resolve<BattleAssignment>("Participation.Assignment");
+        return Ioc.Resolve<StepReceiver>("Step.Receiver", window);
     }
 
     public TickResult Advance(Guid gameId, params PlayerOrder[] orders) =>

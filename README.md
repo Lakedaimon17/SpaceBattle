@@ -379,6 +379,24 @@ dotnet test SpaceBattle.sln -c Release --filter "FullyQualifiedName~ControlDuelT
 
 [Дуэль](SpaceBattle.Tests/Integration/ControlDuelTests.cs) завершается попаданием на тике 5. [Тесты кодека](SpaceBattle.Tests/Integration/GameCodecTests.cs) проверяют ответы и подстановку через IoC без сетевого хоста.
 
+## Приём ответов R5.2
+
+Для назначенного боя `battle` ведущий задаёт длительность ожидания. В примере оба игрока уже вошли в `service`, а `pilot` управляет первой флотилией. Значение в одну секунду выбрано для примера.
+
+```csharp
+var step = service.OpenStep(battle.GameId, TimeSpan.FromSeconds(1));
+var move = new GameReply(step.GameId, step.Number, "Move", battle.Fleets[0].ShipId, new());
+var first = step.Receive(pilot, move);
+var second = step.Receive(rival, new GameReply(step.GameId, step.Number, "Skip"));
+var answers = step.TakeReady();
+```
+
+При своевременных ответах обе квитанции имеют статус `Accepted`. Набор содержит приказ и явный пропуск. Если игрок молчит, ведущий вызывает `step.Poll()` по сроку и забирает набор с автоматическим пропуском. Повторная выдача возвращает `null`. Тик остаётся прежним. [Контракт приёма](docs/designs/server-execution.md#приём-ответов-r52) · [Проверки с управляемым временем](SpaceBattle.Tests/Integration/StepReceiverTests.cs).
+
+```powershell
+dotnet test SpaceBattle.sln -c Release --filter "FullyQualifiedName~StepReceiverTests|FullyQualifiedName~GameCodecTests|FullyQualifiedName~ControlDuelTests|FullyQualifiedName~AssignedOrderTests"
+```
+
 ## Полная проверка
 
 ```powershell
