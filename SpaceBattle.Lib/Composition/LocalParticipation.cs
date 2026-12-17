@@ -8,6 +8,8 @@ public sealed class LocalParticipation
     private readonly ProgramCatalog _programs = new();
     private readonly ApplicationCatalog _applications = new();
 
+    public LocalGames Games { get; } = new();
+
     public LocalParticipation(Action? configure = null)
     {
         var defaults = GameScopes.CreateCatalog();
@@ -19,6 +21,7 @@ public sealed class LocalParticipation
             ProgramValidators.RegisterDefaults();
             BattleRules.RegisterDefaults();
             Matchmaking.RegisterDefaults();
+            StartingFleets.Register(StartingFleets.Configure);
         }
 
         _scope = GameScopes.Create(defaults);
@@ -116,6 +119,23 @@ public sealed class LocalParticipation
         using var entered = GameScopes.Enter(_scope);
         _applications.Decline(playerId, proposalId,
             Ioc.Resolve<Func<string, MatchProposal, bool>>("Participation.CanDecline"));
+    }
+
+    public BattleAssignment Assign(Guid assignmentId, Guid proposalId, Guid gameId)
+    {
+        using var entered = GameScopes.Enter(_scope);
+        return _applications.Assign(assignmentId, proposalId, gameId, CreateGame, Games.Finish);
+    }
+
+    private void CreateGame(BattleAssignment assignment)
+    {
+        var rules = BattleRules.Prepare(assignment.Configuration);
+        var configureFleets = Ioc.Resolve<Action<BattleAssignment>>("Participation.CreateGame");
+        Games.Create(assignment.GameId, () =>
+        {
+            rules.Configure();
+            configureFleets(assignment);
+        });
     }
 
     private static void Validate(string login, string password)

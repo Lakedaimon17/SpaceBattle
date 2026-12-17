@@ -5,6 +5,7 @@ internal sealed class ApplicationCatalog
     private readonly Dictionary<Guid, BattleApplication> _applications = [];
     private readonly List<Guid> _submissionOrder = [];
     private readonly Dictionary<Guid, MatchProposal> _proposals = [];
+    private readonly Dictionary<Guid, BattleAssignment> _assignments = [];
 
     internal BattleApplication Add(PlayerProgramVersion version, BattleConfiguration[] configurations)
     {
@@ -142,5 +143,58 @@ internal sealed class ApplicationCatalog
         if (!canDecline(playerId, Open(playerId, id)))
             throw new UnauthorizedAccessException("Decline is not allowed for this player.");
         lock (_applications) _proposals[id] = Open(playerId, id) with { Status = ProposalStatus.Declined };
+    }
+
+    internal BattleAssignment Assign(Guid id, Guid proposalId, Guid gameId,
+        Action<BattleAssignment> create, Action<Guid> finish)
+    {
+        // Serialize creation on the single-threaded host, but let players withdraw during setup.
+        if (Monitor.IsEntered(_assignments))
+            throw new InvalidOperationException("Cannot start another assignment during game setup.");
+
+        lock (_assignments)
+        {
+            if (_assignments.TryGetValue(id, out var previous))
+            {
+                if (previous.ProposalId != proposalId || previous.GameId != gameId)
+                    throw new InvalidOperationException("The assignment already identifies a different battle.");
+                return previous;
+            }
+            if (_assignments.Values.Any(a => a.GameId == gameId))
+                throw new InvalidOperationException("The game already belongs to another assignment.");
+
+            MatchProposal proposal;
+            lock (_applications) proposal = RequireConfirmed(proposalId);
+            var assignment = new BattleAssignment(id, proposal, gameId);
+            var assigned = proposal.Assign(assignment);
+
+            // Create owns partial setup. Only a successful return gives this attempt a game to release.
+            create(assignment);
+            try
+            {
+                lock (_applications)
+                {
+                    RequireConfirmed(proposalId);
+                    _assignments.Add(id, assignment);
+                    _proposals[proposalId] = assigned;
+                    foreach (var item in assigned.Applications) _applications[item.Id] = item;
+                }
+                return assignment;
+            }
+            catch
+            {
+                finish(gameId);
+                throw;
+            }
+        }
+    }
+
+    private MatchProposal RequireConfirmed(Guid id)
+    {
+        var proposal = _proposals[id];
+        if (proposal.Ids.Any(key => _applications[key].Status != ApplicationStatus.Active) ||
+            proposal.Status != ProposalStatus.Confirmed)
+            throw new InvalidOperationException("Assignment requires active applications and unanimous consent.");
+        return proposal;
     }
 }

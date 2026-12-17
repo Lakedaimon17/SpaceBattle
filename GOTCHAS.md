@@ -121,6 +121,14 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 
 **Проверка.** Для [PlayerProgramTests.cs](SpaceBattle.Tests/Integration/PlayerProgramTests.cs) выполни `dotnet test SpaceBattle.sln --filter FullyQualifiedName~PlayerProgramTests`. Сборка должна завершиться и запустить тесты класса.
 
+### G18. Все тесты прошли, но Coverlet показывает три пропуска в RotatingAdapter
+
+**Причина.** В сборку снова попал внутренний `Rotation/RotatingAdapter.cs`. [Штатная регистрация](SpaceBattle.Lib/Command/AdapterRegistration.cs) генерирует адаптер для `IRotatingObject`. У прежнего класса отсутствуют потребители.
+
+**Решение.** Сверь список исходников с последней принятой сборкой и найди все обращения к типу. Удаление дубликата восстановило состав модуля вращения R3.2.
+
+**Проверка.** Запусти `pwsh -NoProfile -File ./scripts/verify.ps1`. [Сценарий назначения](SpaceBattle.Tests/Integration/AssignmentTests.cs) · `AgreedModulesConfigureBothShipsAndEnforceTheFuelAndAmmunitionLimits` проверяет поворот и следующее движение с вычисляемой скоростью. Обе метрики покрытия должны составлять 100%.
+
 ## Программы игроков
 
 ### G14. Подключение валидатора языка снимает лимит загрузки
@@ -158,6 +166,14 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 **Решение.** В [MatchProposal.Confirm](SpaceBattle.Lib/Participation/MatchProposal.cs) сначала проверяй наличие участника в множестве голосов. При повторе возвращай текущий снимок. При новом голосе используй `ImmutableHashSet.Add`, чтобы ранее выданные снимки сохранили свои значения.
 
 **Проверка.** [MatchmakingTests.cs](SpaceBattle.Tests/Integration/MatchmakingTests.cs) · `RealPlayersConfirmOneVersionAndOneSharedConfigurationExactlyOnce`. После двух подтверждений первого игрока снимки равны, в предложении один голос. После подтверждения второго игрока предложение получает статус `Confirmed`.
+
+### G19. Назначенное предложение показывает активные заявки
+
+**Причина.** При публикации изменялись записи каталога и статус предложения. Вложенный список заявок продолжал ссылаться на снимки до назначения.
+
+**Решение.** [MatchProposal.Assign](SpaceBattle.Lib/Participation/MatchProposal.cs) формирует новый снимок со статусом `Assigned` у предложения и каждой заявки. [Каталог](SpaceBattle.Lib/Participation/ApplicationCatalog.cs) публикует те же экземпляры под блокировкой.
+
+**Проверка.** [AssignmentTests.cs](SpaceBattle.Tests/Integration/AssignmentTests.cs) · `ConfirmedPlayersGetOneGameWithTheirOriginalVersions`. Прочитай предложение после назначения и сравни статусы с каталогом. У старого снимка заявки остаются `Active`.
 
 ## Как обновлять
 

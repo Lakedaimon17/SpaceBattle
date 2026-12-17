@@ -121,7 +121,7 @@ static PlayerContext RegisterAndLogin(LocalParticipation service, string login, 
 }
 ```
 
-При повторном входе достаточно вызвать `service.Login(login, password)`. Полученный контекст принадлежит этому сервису. Вызов `service.RequirePlayer(context)` проверяет его и возвращает ID. Право на действие в конкретной игре проверяется отдельно. Автоматическое назначение боёв и выдача прав запланированы в R4.5–R4.6.
+При повторном входе достаточно вызвать `service.Login(login, password)`. Полученный контекст принадлежит этому сервису. Вызов `service.RequirePlayer(context)` проверяет его и возвращает ID. Право на действие в конкретной игре проверяется отдельно. При [назначении](#назначение-и-создание-боя-r45) ведущий создаёт флотилии и выдаёт права внутри боя. Привязка контекста входа к приказу относится к R4.6.
 
 [Контракт и подмена хранилища](docs/designs/player-participation.md#регистрация-и-вход-r41) · [Проверки](SpaceBattle.Tests/Integration/PlayerIdentityTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~PlayerIdentityTests`.
 
@@ -182,7 +182,7 @@ var limit = new BattleConfiguration(2, [new("Victory.TimeLimit", ("Ticks", "10")
 var prepared = timed.PrepareConfiguration(limit);
 ```
 
-Подготовка проверяет параметры. Действие `prepared.Configure` предназначено для вызова внутри настройки отдельной игры. Подбор описан в [R4.4](#подбор-и-согласие-r44). Назначение относится к R4.5. [Контракт и встроенные правила](docs/designs/player-participation.md#заявки-и-прекращение-участия-r43) · [Тесты](SpaceBattle.Tests/Integration/ApplicationTests.cs).
+Подготовка проверяет параметры. Действие `prepared.Configure` предназначено для вызова внутри настройки отдельной игры. Подбор описан в [R4.4](#подбор-и-согласие-r44). Создание игры показано в [R4.5](#назначение-и-создание-боя-r45). [Контракт и встроенные правила](docs/designs/player-participation.md#заявки-и-прекращение-участия-r43) · [Тесты](SpaceBattle.Tests/Integration/ApplicationTests.cs).
 
 ## Подбор и согласие R4.4
 
@@ -218,6 +218,30 @@ history = new MatchHistory((a, b), (b, a));
 ```
 
 Для своей стратегии реализуйте `IMatchStrategy.Select` и вызовите `Matchmaking.Register(strategy)` в настройке сервиса. [Контракт](docs/designs/player-participation.md#подбор-и-согласие-r44) · [Тесты](SpaceBattle.Tests/Integration/MatchmakingTests.cs).
+
+## Назначение и создание боя R4.5
+
+После согласия обоих участников из примера R4.4 ведущий выбирает ID назначения и игры. Сохраните эти ID до вызова, чтобы повторить запрос при потере ответа.
+
+```csharp
+if (proposal is not null)
+{
+    var assignmentId = Guid.NewGuid();
+    var gameId = Guid.NewGuid();
+    var battle = service.Assign(assignmentId, proposal.Id, gameId);
+    var initial = service.Games.State(battle.GameId);
+    var fleet = battle.Fleets.Single(f => f.PlayerId == playerA.PlayerId);
+    var move = new LocalOrder(fleet.PlayerId, "Move", fleet.ShipId);
+    var tick = service.Games.Advance(battle.GameId, move);
+
+    var sameBattle = service.Assign(assignmentId, proposal.Id, gameId);
+    var forPlayer = service.GetProposal(playerA, proposal.Id).Assignment;
+}
+```
+
+Повтор возвращает прежнее назначение и сохраняет номер тика. Игрок видит назначение в своём предложении. После выхода из подбора начатый бой продолжается. Каждый участник получает корабль, а при правиле `Refueling` ещё и заправщик.
+
+[Контракт назначения и отката](docs/designs/player-participation.md#назначение-и-отзыв) · [Интеграционные тесты](SpaceBattle.Tests/Integration/AssignmentTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~AssignmentTests`.
 
 ## Полная проверка
 

@@ -1,6 +1,6 @@
 namespace SpaceBattle.Lib;
 
-public enum ApplicationStatus { Active, Withdrawn }
+public enum ApplicationStatus { Active, Withdrawn, Assigned }
 
 public sealed record BattleApplication
 {
