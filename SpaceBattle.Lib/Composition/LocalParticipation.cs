@@ -7,8 +7,7 @@ public sealed class LocalParticipation
     private readonly IPlayerIdentity _identity;
     private readonly ProgramCatalog _programs = new();
     private readonly ApplicationCatalog _applications = new();
-    private readonly ResultCatalog _results = new((player, previous, result) =>
-        Ioc.Resolve<PlayerStatistics>("Participation.Statistics", player, previous, result));
+    private readonly ResultCatalog _results;
 
     public LocalGames Games { get; } = new(() =>
         LocalGameComposition.Register("Participation.Assignment", _ =>
@@ -24,7 +23,8 @@ public sealed class LocalParticipation
                 (object[] _) => accounts).Execute();
             ProgramValidators.RegisterDefaults();
             BattleRules.RegisterDefaults();
-            Matchmaking.RegisterDefaults(() => _results.Meetings);
+            Matchmaking.RegisterDefaults(ReadMeetings, CanDecline);
+            Ratings.RegisterDefaults();
             LocalGameComposition.Register("Participation.Statistics", args =>
                 ((PlayerStatistics)args[1]).After((string)args[0], ((BattleResult)args[2]).Outcome));
             StartingFleets.Register(StartingFleets.Configure);
@@ -34,13 +34,22 @@ public sealed class LocalParticipation
         using var entered = GameScopes.Enter(_scope);
         configure?.Invoke();
         _identity = Ioc.Resolve<IPlayerIdentity>("Participation.Identity");
+        _results = new ResultCatalog((player, previous, result) =>
+            Ioc.Resolve<PlayerStatistics>("Participation.Statistics", player, previous, result),
+            Ioc.Resolve<IRatingSystem>("Participation.RatingSystem"));
     }
+
+    // During configuration the service has no results yet.
+    private MatchHistory ReadMeetings() => _results?.Meetings ?? new MatchHistory();
+
+    private bool CanDecline(string playerId, MatchProposal proposal) =>
+        _results.Ratings.CanDecline(playerId, proposal);
 
     public string Register(string login, string password)
     {
         Validate(login, password);
         using var entered = GameScopes.Enter(_scope);
-        return ValidId(_identity.Register(login, password));
+        return Enroll(_identity.Register(login, password));
     }
 
     public PlayerContext Login(string login, string password)
@@ -49,7 +58,7 @@ public sealed class LocalParticipation
         using var entered = GameScopes.Enter(_scope);
         var id = _identity.Verify(login, password)
             ?? throw new UnauthorizedAccessException("Invalid login or password.");
-        return new PlayerContext(ValidId(id), _issuer);
+        return new PlayerContext(Enroll(id), _issuer);
     }
 
     public string RequirePlayer(PlayerContext context)
@@ -193,12 +202,24 @@ public sealed class LocalParticipation
     public PlayerStatistics GetStatistics(PlayerContext context) =>
         _results.Statistics(RequirePlayer(context));
 
+    public IReadOnlyList<RatingEntry> GetRatingTable(PlayerContext context)
+    {
+        RequirePlayer(context);
+        using var entered = GameScopes.Enter(_scope);
+        return Array.AsReadOnly(_results.Ratings.Table().ToArray());
+    }
+
     private static void Validate(string login, string password)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(login);
         ArgumentException.ThrowIfNullOrWhiteSpace(password);
     }
 
-    private static string ValidId(string id) => !string.IsNullOrWhiteSpace(id) ? id
-        : throw new InvalidOperationException("The identity provider returned an empty player ID.");
+    private string Enroll(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            throw new InvalidOperationException("The identity provider returned an empty player ID.");
+        _results.Enroll(id);
+        return id;
+    }
 }

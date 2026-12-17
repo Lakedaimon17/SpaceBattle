@@ -2,20 +2,46 @@ using System.Collections.Immutable;
 
 namespace SpaceBattle.Lib;
 
-internal sealed class ResultCatalog(Func<string, PlayerStatistics, BattleResult, PlayerStatistics> update)
+internal sealed class ResultCatalog(Func<string, PlayerStatistics, BattleResult, PlayerStatistics> update,
+    IRatingSystem initial)
 {
     private sealed record Snapshot(
         ImmutableDictionary<Guid, BattleResult> Results,
         ImmutableDictionary<string, PlayerStatistics> Statistics,
         ImmutableDictionary<string, ImmutableList<BattleResult>> Histories,
+        IRatingSystem Ratings,
         MatchHistory Meetings);
 
     private volatile Snapshot _published = new(ImmutableDictionary<Guid, BattleResult>.Empty,
         ImmutableDictionary<string, PlayerStatistics>.Empty,
-        ImmutableDictionary<string, ImmutableList<BattleResult>>.Empty, new MatchHistory());
+        ImmutableDictionary<string, ImmutableList<BattleResult>>.Empty, RequireSystem(initial), new MatchHistory());
     private readonly Dictionary<Guid, (BattleAssignment Assignment, TickResult Tick)> _pending = [];
 
     internal MatchHistory Meetings => _published.Meetings;
+
+    internal IRatingSystem Ratings => _published.Ratings;
+
+    private static IRatingSystem RequireSystem(IRatingSystem system) =>
+        system ?? throw new InvalidOperationException("Expected a rating system snapshot.");
+
+    private void Commit(Snapshot before, Snapshot next)
+    {
+        // A callback can re-enter the lock and enroll a new player.
+        if (!ReferenceEquals(before, _published))
+            throw new InvalidOperationException("Ratings changed during the operation. Retry with the new snapshot.");
+        _published = next;
+    }
+
+    internal void Enroll(string player)
+    {
+        lock (_pending)
+        {
+            var before = _published;
+            var ratings = RequireSystem(before.Ratings.Enroll(player));
+            if (!ReferenceEquals(ratings, before.Ratings))
+                Commit(before, before with { Ratings = ratings });
+        }
+    }
 
     internal PlayerStatistics Statistics(string playerId) => _published.Statistics.GetValueOrDefault(playerId);
 
@@ -41,7 +67,7 @@ internal sealed class ResultCatalog(Func<string, PlayerStatistics, BattleResult,
     internal BattleResult Publish(Guid gameId, TickResult? delivery = null)
     {
         if (Monitor.IsEntered(_pending))
-            throw new InvalidOperationException("Cannot publish another result during a statistics update.");
+            throw new InvalidOperationException("Cannot publish another result during a result update.");
 
         lock (_pending)
         {
@@ -58,6 +84,7 @@ internal sealed class ResultCatalog(Func<string, PlayerStatistics, BattleResult,
 
             var statistics = before.Statistics;
             var histories = before.Histories;
+            var ratings = RequireSystem(before.Ratings.After(result));
             foreach (var fleet in assignment.Fleets)
             {
                 var player = fleet.PlayerId;
@@ -68,8 +95,8 @@ internal sealed class ResultCatalog(Func<string, PlayerStatistics, BattleResult,
             }
 
             // Readers see the old snapshot until every participant and pair is ready.
-            _published = new Snapshot(before.Results.Add(gameId, result), statistics, histories,
-                before.Meetings.After(assignment.Fleets));
+            Commit(before, new Snapshot(before.Results.Add(gameId, result), statistics, histories,
+                ratings, before.Meetings.After(assignment.Fleets)));
             _pending.Remove(gameId);
             return result;
         }

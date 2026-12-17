@@ -19,6 +19,8 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 
 **Проверка.** [SweptGridTests.cs](SpaceBattle.Tests/Geometry/SweptGridTests.cs) · `InvalidCellSizeCannotStartSearch`. При нулевом размере должна сработать проверка размера ячейки. Ошибка приведения делегата означает, что до неё выполнение не дошло. [ApplicationTests.cs](SpaceBattle.Tests/Integration/ApplicationTests.cs) · `NewVictoryConditionAffectsOnlyTheConfiguredGame`. Фабрика `Battle.Evaluate` должна вернуть ничью на втором тике только в игре с ограничением времени.
 
+В [RatingTests.cs](SpaceBattle.Tests/Integration/RatingTests.cs) · `OnlyThePlayerDecidesWhetherToDecline` проверь также фабрику с выбором между победой и ничьей. Оба варианта имеют тип `BattleOutcome`. Явный тип переменной `evaluate` обеспечивает упаковку результата и позволяет дойти до проверки порога.
+
 ### G02. После регистрации игрока другой компонент видит пустой каталог
 
 **Причина.** Фабрика `Participation.Identity` создаёт новое хранилище при каждом разрешении ключа.
@@ -182,6 +184,42 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 **Решение.** [MatchProposal.Assign](SpaceBattle.Lib/Participation/MatchProposal.cs) формирует новый снимок со статусом `Assigned` у предложения и каждой заявки. [Каталог](SpaceBattle.Lib/Participation/ApplicationCatalog.cs) публикует те же экземпляры под блокировкой.
 
 **Проверка.** [AssignmentTests.cs](SpaceBattle.Tests/Integration/AssignmentTests.cs) · `ConfirmedPlayersGetOneGameWithTheirOriginalVersions`. Прочитай предложение после назначения и сравни статусы с каталогом. У старого снимка заявки остаются `Active`.
+
+## Рейтинг
+
+### G21. Чтение истории во время настройки сервиса
+
+**Причина.** При выборе системы рейтинга после `configure` каталог результатов ещё не создан внутри этого вызова. Прямое обращение к его истории приводило к `NullReferenceException`.
+
+**Решение.** [LocalParticipation.ReadMeetings](SpaceBattle.Lib/Composition/LocalParticipation.cs) до создания каталога возвращает пустую историю, затем читает опубликованный снимок.
+
+**Проверка.** [RatingTests](SpaceBattle.Tests/Integration/RatingTests.cs) · `ConfigurationCanReadHistoryAndRejectsAnInvalidSystemBeforeReturning` разрешает `Participation.History` во время настройки. Число встреч равно нулю.
+
+### G22. Вложенный вход игрока во время расчёта
+
+**Причина.** Блокировка допускает повторный вход того же потока. Если расчёт вызывает вход нового участника, публикация по старому снимку могла затереть его строку.
+
+**Решение.** [ResultCatalog.Commit](SpaceBattle.Lib/Participation/ResultCatalog.cs) сверяет ссылку на исходный снимок перед публикацией. Если он сменился, результат остаётся доступен для повтора.
+
+**Проверка.** [RatingTests](SpaceBattle.Tests/Integration/RatingTests.cs) · `ReentrantLoginCannotBeOverwrittenByAnOlderRatingSnapshot`. После отказа у всех троих прежняя лига, после повтора победитель повышен один раз и все строки сохранены.
+
+## Сборка и обмен R5
+
+### G23. Команда dotnet test завершается успешно без запуска xUnit
+
+**Причина.** При `--no-restore` файлы `obj` из другого окружения могут указывать на недоступный каталог NuGet. MSBuild пропускает условный импорт тестового SDK.
+
+**Решение.** Восстанови пакеты до тестирования. Чтобы сохранить исходные метаданные, задай `$env:UseArtifactsOutput='true'` и `$env:ArtifactsPath=Join-Path (Get-Location) 'artifacts/r51'` из корня решения до восстановления и проверки.
+
+**Проверка.** [Целевой запуск](README.md#контрольная-дуэль-и-кодек-r51) выводит число запущенных тестов и итог. При приёмке R5.1 в Release выполнено 64 теста.
+
+### G24. Повреждённое имя поля JSON даёт InvalidOperationException
+
+**Причина.** `JsonDocument` откладывает декодирование имени до чтения `JsonProperty.Name`. Неверный UTF-8 или незавершённая суррогатная пара в имени вызывают исключение за пределами обработки `JsonException`.
+
+**Решение.** [JsonGameCodec.FieldName](SpaceBattle.Lib/Endpoint/JsonGameCodec.cs) преобразует исключение при чтении имени в ошибку формата. Исключения подключаемых правил не перехватываются этим обработчиком.
+
+**Проверка.** [GameCodecTests](SpaceBattle.Tests/Integration/GameCodecTests.cs) · `InvalidUtf8IsAFormatError` и `RejectsMalformedOrAmbiguousInput` получают `FormatException`.
 
 ## Как обновлять
 

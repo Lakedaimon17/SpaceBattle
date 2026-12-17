@@ -171,7 +171,7 @@ public sealed class MatchmakingTests : ScopedTest
     [Fact]
     public void DeclineKeepsApplicationsButExcludesTheSameIdsEvenWithDifferentRules()
     {
-        var service = Create();
+        var service = Create(() => Matchmaking.RegisterDeclinePolicy((_, _) => true));
         var one = service.Login("a", "pass");
         var two = service.Login("b", "pass");
         var a = Add(service, "a", Rules(1), Rules(2));
@@ -306,7 +306,11 @@ public sealed class MatchmakingTests : ScopedTest
     public void IncorrectStrategyCannotPublishAnInvalidOccupiedOrDeclinedRoster()
     {
         MatchCandidate? answer = null;
-        var service = Create(() => Matchmaking.Register(new Strategy((_, _) => answer)));
+        var service = Create(() =>
+        {
+            Matchmaking.RegisterDeclinePolicy((_, _) => true);
+            Matchmaking.Register(new Strategy((_, _) => answer));
+        });
         var a = Add(service, "a");
         var same = Add(service, "a");
         var b = Add(service, "b");
@@ -357,11 +361,15 @@ public sealed class MatchmakingTests : ScopedTest
     public void NestedSelectionCannotPublishTheSameRosterTwice(bool decline)
     {
         Action duringSelection = () => { };
-        var service = Create(() => Matchmaking.Register(new Strategy((items, _) =>
+        var service = Create(() =>
         {
-            duringSelection();
-            return new MatchCandidate([items[0].Id, items[1].Id], Rules());
-        })));
+            Matchmaking.RegisterDeclinePolicy((_, _) => true);
+            Matchmaking.Register(new Strategy((items, _) =>
+            {
+                duringSelection();
+                return new MatchCandidate([items[0].Id, items[1].Id], Rules());
+            }));
+        });
         var a = Add(service, "a");
         var b = Add(service, "b");
         var one = service.Login("a", "pass");
