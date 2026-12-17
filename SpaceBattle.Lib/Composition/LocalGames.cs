@@ -52,9 +52,13 @@ public sealed class LocalGames
     internal static ICommand Build(LocalOrder order) => Ioc.Resolve<ICommand>("Game.Order",
         order.Participant, order.Action, order.ObjectId, order.Parameters);
 
-    public TickResult Advance(Guid gameId, params LocalOrder[] orders)
+    public TickResult Advance(Guid gameId, params LocalOrder[] orders) =>
+        AdvancePrepared(gameId, () => orders);
+
+    internal TickResult AdvancePrepared(Guid gameId, Func<LocalOrder[]> prepare)
     {
         using var entered = GameScopes.Enter(_games[gameId]);
+        var orders = prepare();
         var result = Ioc.Resolve<BattleTick>("Battle.Tick").Advance(orders);
         if (result.Outcome.IsFinished) Finish(gameId);
         return result;

@@ -8,7 +8,9 @@ public sealed class LocalParticipation
     private readonly ProgramCatalog _programs = new();
     private readonly ApplicationCatalog _applications = new();
 
-    public LocalGames Games { get; } = new();
+    public LocalGames Games { get; } = new(() =>
+        LocalGameComposition.Register("Participation.Assignment", _ =>
+            throw new UnauthorizedAccessException("This game has no assignment.")));
 
     public LocalParticipation(Action? configure = null)
     {
@@ -133,9 +135,30 @@ public sealed class LocalParticipation
         var configureFleets = Ioc.Resolve<Action<BattleAssignment>>("Participation.CreateGame");
         Games.Create(assignment.GameId, () =>
         {
+            LocalGameComposition.Register("Participation.Assignment", _ =>
+                _applications.PublishedAssignment(assignment.Id));
             rules.Configure();
             configureFleets(assignment);
         });
+    }
+
+    public TickResult Advance(Guid gameId, params PlayerOrder[] orders) =>
+        Games.AdvancePrepared(gameId, () =>
+        {
+            var assignment = Ioc.Resolve<BattleAssignment>("Participation.Assignment");
+            return orders.Select(order => PrepareOrder(assignment, order)).ToArray();
+        });
+
+    private LocalOrder PrepareOrder(BattleAssignment assignment, PlayerOrder order)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        var player = RequirePlayer(order.Context);
+        if (!assignment.Fleets.Any(fleet => fleet.PlayerId == player))
+            throw new UnauthorizedAccessException("Only assigned players can issue orders.");
+
+        var local = new LocalOrder(player, order.Action, order.ObjectId, order.Parameters.ToArray());
+        LocalGameComposition.CheckOrder(local);
+        return local;
     }
 
     private static void Validate(string login, string password)

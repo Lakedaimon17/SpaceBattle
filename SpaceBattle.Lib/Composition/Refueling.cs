@@ -23,6 +23,7 @@ public static class Refueling
         if (!double.IsFinite(maxDistance)) throw new ArgumentOutOfRangeException(nameof(maxDistance));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAmount);
+        LocalGameComposition.Register("Authorization.AdditionalTargets", _ => (Action<LocalOrder>)CheckRecipient);
         LocalGameComposition.Register("Commands.Refuel", args =>
         {
             if (args is not [IDictionary<string, object> source, Guid otherId, int amount] ||
@@ -47,6 +48,14 @@ public static class Refueling
 
             return new Transfer(FuelMovement.Tank(source), FuelMovement.Tank(recipient), amount, capacity, CanTransfer);
         });
+    }
+
+    private static void CheckRecipient(LocalOrder order)
+    {
+        if (order is { Action: "Refuel", Parameters: [Guid recipient, _] })
+            LocalGameComposition.AuthorizedTarget(order.Participant, "ReceiveFuel", recipient);
+        if (order is { Action: "Start", Parameters: ["Refuel", Guid target, _] })
+            LocalGameComposition.AuthorizedTarget(order.Participant, "ReceiveFuel", target);
     }
 
     private static bool IsShip(IDictionary<string, object> item) =>

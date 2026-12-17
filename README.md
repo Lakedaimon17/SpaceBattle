@@ -121,7 +121,7 @@ static PlayerContext RegisterAndLogin(LocalParticipation service, string login, 
 }
 ```
 
-При повторном входе достаточно вызвать `service.Login(login, password)`. Полученный контекст принадлежит этому сервису. Вызов `service.RequirePlayer(context)` проверяет его и возвращает ID. Право на действие в конкретной игре проверяется отдельно. При [назначении](#назначение-и-создание-боя-r45) ведущий создаёт флотилии и выдаёт права внутри боя. Привязка контекста входа к приказу относится к R4.6.
+При повторном входе достаточно вызвать `service.Login(login, password)`. Полученный контекст принадлежит этому сервису. Вызов `service.RequirePlayer(context)` проверяет его и возвращает ID. Право на действие в конкретной игре проверяется отдельно. При [назначении](#назначение-и-создание-боя-r45) ведущий создаёт флотилии и выдаёт права внутри боя. Для приказа передайте этот контекст через [PlayerOrder](#приказы-участников-r46).
 
 [Контракт и подмена хранилища](docs/designs/player-participation.md#регистрация-и-вход-r41) · [Проверки](SpaceBattle.Tests/Integration/PlayerIdentityTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~PlayerIdentityTests`.
 
@@ -231,8 +231,8 @@ if (proposal is not null)
     var battle = service.Assign(assignmentId, proposal.Id, gameId);
     var initial = service.Games.State(battle.GameId);
     var fleet = battle.Fleets.Single(f => f.PlayerId == playerA.PlayerId);
-    var move = new LocalOrder(fleet.PlayerId, "Move", fleet.ShipId);
-    var tick = service.Games.Advance(battle.GameId, move);
+    var move = new PlayerOrder(playerA, "Move", fleet.ShipId);
+    var tick = service.Advance(battle.GameId, move);
 
     var sameBattle = service.Assign(assignmentId, proposal.Id, gameId);
     var forPlayer = service.GetProposal(playerA, proposal.Id).Assignment;
@@ -242,6 +242,20 @@ if (proposal is not null)
 Повтор возвращает прежнее назначение и сохраняет номер тика. Игрок видит назначение в своём предложении. После выхода из подбора начатый бой продолжается. Каждый участник получает корабль, а при правиле `Refueling` ещё и заправщик.
 
 [Контракт назначения и отката](docs/designs/player-participation.md#назначение-и-отзыв) · [Интеграционные тесты](SpaceBattle.Tests/Integration/AssignmentTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~AssignmentTests`.
+
+## Приказы участников R4.6
+
+Ведущий передаёт в `service.Advance` приказы игроков из одного назначения. В примере R4.5 после первого движения можно запустить длительное действие и выполнить его первый повтор.
+
+```csharp
+var start = new PlayerOrder(playerA, "Start", fleet.ShipId, "Move");
+var started = service.Advance(battle.GameId, start);
+var next = service.Advance(battle.GameId);
+```
+
+Участника определяет контекст входа. Для запуска требуется `Start.Move`, для разового движения — `Move`. Если хотя бы у одного игрока нет полномочий, ведущий получает `UnauthorizedAccessException`. Тик не начинается, очередь сохраняется. Прямой вызов `service.Games.Advance` с `LocalOrder` предназначен для доверенного ведущего, который уже подтвердил личности участников.
+
+[Контракт приказа](docs/designs/player-participation.md#от-назначения-до-приказа) · [Проверки изоляции, очередей и дозаправки](SpaceBattle.Tests/Integration/AssignedOrderTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~AssignedOrderTests`.
 
 ## Полная проверка
 

@@ -189,6 +189,11 @@ internal sealed class ApplicationCatalog
         }
     }
 
+    internal BattleAssignment PublishedAssignment(Guid id)
+    {
+        lock (_applications) return _assignments[id];
+    }
+
     private MatchProposal RequireConfirmed(Guid id)
     {
         var proposal = _proposals[id];

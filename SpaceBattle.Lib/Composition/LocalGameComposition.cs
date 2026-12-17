@@ -32,6 +32,7 @@ internal static class LocalGameComposition
         Register("Game.Action.Key", args => $"Commands.{args[0]}");
         Register("Game.Action.Permission", args => args[0] is "Start"
             ? $"Start.{ReadActionName((object[])args[1], 0)}" : (string)args[0]);
+        Register("Authorization.AdditionalTargets", _ => (Action<LocalOrder>)(_ => { }));
         PositionSnapshot.RegisterReader();
         DuelProfile.RegisterCommon();
         ActionEffects.RegisterCommon();
@@ -105,9 +106,22 @@ internal static class LocalGameComposition
         var objectId = (Guid)args[2];
         var parameters = (object[])args[3];
 
-        var permission = Ioc.Resolve<string>("Game.Action.Permission", action, parameters);
-        var target = AuthorizedTarget(participant, permission, objectId);
+        var target = OrderTarget(participant, action, objectId, parameters);
         return ResolveAction(action, target, parameters);
+    }
+
+    // Check the entire incoming batch without constructing commands ahead of their turn.
+    internal static void CheckOrder(LocalOrder order)
+    {
+        OrderTarget(order.Participant, order.Action, order.ObjectId, order.Parameters);
+        Ioc.Resolve<Action<LocalOrder>>("Authorization.AdditionalTargets")(order);
+    }
+
+    private static IDictionary<string, object> OrderTarget(string participant, string action, Guid objectId,
+        object[] parameters)
+    {
+        var permission = Ioc.Resolve<string>("Game.Action.Permission", action, parameters);
+        return AuthorizedTarget(participant, permission, objectId);
     }
 
     internal static IDictionary<string, object> AuthorizedTarget(string participant, string permission, Guid objectId)
