@@ -1,15 +1,35 @@
+using System.Collections.Immutable;
+
 namespace SpaceBattle.Lib;
 
 public sealed class MatchHistory
 {
-    private readonly Dictionary<(string, string), int> _meetings;
+    private readonly ImmutableDictionary<(string, string), int> _meetings;
     private readonly IReadOnlySet<Guid>[] _declined;
 
     public MatchHistory(params (string First, string Second)[] meetings)
     {
         _meetings = meetings.GroupBy(pair => Pair(pair.First, pair.Second))
-            .ToDictionary(group => group.Key, group => group.Count());
+            .ToImmutableDictionary(group => group.Key, group => group.Count());
         _declined = [];
+    }
+
+    private MatchHistory(ImmutableDictionary<(string, string), int> meetings)
+    {
+        _meetings = meetings;
+        _declined = [];
+    }
+
+    internal MatchHistory After(IReadOnlyList<AssignedFleet> fleets)
+    {
+        var meetings = _meetings.ToBuilder();
+        for (var i = 0; i < fleets.Count; i++)
+            for (var j = i + 1; j < fleets.Count; j++)
+            {
+                var pair = Pair(fleets[i].PlayerId, fleets[j].PlayerId);
+                meetings[pair] = meetings.GetValueOrDefault(pair) + 1;
+            }
+        return new MatchHistory(meetings.ToImmutable());
     }
 
     private MatchHistory(MatchHistory history, IEnumerable<MatchProposal> proposals)

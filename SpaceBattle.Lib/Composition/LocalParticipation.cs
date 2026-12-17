@@ -7,6 +7,8 @@ public sealed class LocalParticipation
     private readonly IPlayerIdentity _identity;
     private readonly ProgramCatalog _programs = new();
     private readonly ApplicationCatalog _applications = new();
+    private readonly ResultCatalog _results = new((player, previous, result) =>
+        Ioc.Resolve<PlayerStatistics>("Participation.Statistics", player, previous, result));
 
     public LocalGames Games { get; } = new(() =>
         LocalGameComposition.Register("Participation.Assignment", _ =>
@@ -22,7 +24,9 @@ public sealed class LocalParticipation
                 (object[] _) => accounts).Execute();
             ProgramValidators.RegisterDefaults();
             BattleRules.RegisterDefaults();
-            Matchmaking.RegisterDefaults();
+            Matchmaking.RegisterDefaults(() => _results.Meetings);
+            LocalGameComposition.Register("Participation.Statistics", args =>
+                ((PlayerStatistics)args[1]).After((string)args[0], ((BattleResult)args[2]).Outcome));
             StartingFleets.Register(StartingFleets.Configure);
         }
 
@@ -137,6 +141,11 @@ public sealed class LocalParticipation
         {
             LocalGameComposition.Register("Participation.Assignment", _ =>
                 _applications.PublishedAssignment(assignment.Id));
+            LocalGameComposition.Register("Battle.Completed", _ => (Action<TickResult>)(tick =>
+            {
+                _results.Capture(assignment, tick);
+                RetryResult(assignment.GameId);
+            }));
             rules.Configure();
             configureFleets(assignment);
         });
@@ -160,6 +169,29 @@ public sealed class LocalParticipation
         LocalGameComposition.CheckOrder(local);
         return local;
     }
+
+    public BattleResult RecordResult(Guid gameId, TickResult tick)
+    {
+        ArgumentNullException.ThrowIfNull(tick);
+        if (!tick.Outcome.IsFinished) throw new InvalidOperationException("The battle is still in progress.");
+        using var entered = GameScopes.Enter(_scope);
+        return _results.Publish(gameId, tick);
+    }
+
+    public BattleResult RetryResult(Guid gameId)
+    {
+        using var entered = GameScopes.Enter(_scope);
+        return _results.Publish(gameId);
+    }
+
+    public BattleResult GetResult(PlayerContext context, Guid gameId) =>
+        _results.Get(RequirePlayer(context), gameId);
+
+    public IReadOnlyList<BattleResult> GetHistory(PlayerContext context) =>
+        _results.History(RequirePlayer(context));
+
+    public PlayerStatistics GetStatistics(PlayerContext context) =>
+        _results.Statistics(RequirePlayer(context));
 
     private static void Validate(string login, string password)
     {

@@ -33,6 +33,7 @@ internal static class LocalGameComposition
         Register("Game.Action.Permission", args => args[0] is "Start"
             ? $"Start.{ReadActionName((object[])args[1], 0)}" : (string)args[0]);
         Register("Authorization.AdditionalTargets", _ => (Action<LocalOrder>)(_ => { }));
+        Register("Battle.Completed", _ => (Action<TickResult>)(_ => { }));
         PositionSnapshot.RegisterReader();
         DuelProfile.RegisterCommon();
         ActionEffects.RegisterCommon();

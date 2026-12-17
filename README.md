@@ -206,7 +206,7 @@ if (proposal is not null)
 
 До назначения любой участник может вызвать `service.DeclineProposal(playerA, proposal.Id)` со своим контекстом. Заявки остаются активными. Тот же набор ID больше не предлагается. Чтобы снять заявку, вызовите `WithdrawApplication`. Чтобы прекратить подбор по всем своим заявкам, вызовите `StopParticipation`.
 
-До R4.7 по умолчанию история пуста. Пример регистрации данных о двух прошлых встречах одних и тех же игроков использует ID из их учётных записей.
+По умолчанию подбор учитывает каждую пару участников [завершённых и записанных боёв](#результаты-и-статистика-r47). Для своей истории можно заменить источник через `Matchmaking.RegisterHistory`. В примере одна пара встречалась дважды.
 
 ```csharp
 var history = new MatchHistory();
@@ -256,6 +256,26 @@ var next = service.Advance(battle.GameId);
 Участника определяет контекст входа. Для запуска требуется `Start.Move`, для разового движения — `Move`. Если хотя бы у одного игрока нет полномочий, ведущий получает `UnauthorizedAccessException`. Тик не начинается, очередь сохраняется. Прямой вызов `service.Games.Advance` с `LocalOrder` предназначен для доверенного ведущего, который уже подтвердил личности участников.
 
 [Контракт приказа](docs/designs/player-participation.md#от-назначения-до-приказа) · [Проверки изоляции, очередей и дозаправки](SpaceBattle.Tests/Integration/AssignedOrderTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~AssignedOrderTests`.
+
+## Результаты и статистика R4.7
+
+После финального тика назначенного боя сервис автоматически записывает исход, состав и правила. Для стандартной дуэли с начальной расстановкой из R4.5 можно сразу после `Assign` выполнить выстрел первым кораблём. В этом примере `playerA` занимает первую флотилию.
+
+```csharp
+var ship = battle.Fleets[0].ShipId;
+var final = service.Advance(battle.GameId, new PlayerOrder(playerA, "Fire", ship));
+while (!final.Outcome.IsFinished)
+    final = service.Advance(battle.GameId);
+
+var result = service.GetResult(playerA, battle.GameId);
+var games = service.GetHistory(playerA);
+var stats = service.GetStatistics(playerA);
+Console.WriteLine($"{result.Outcome.Status}, сыграно {stats.Played}, побед {stats.Wins}");
+```
+
+Если запись статистики завершилась исключением, после устранения причины вызовите `service.RetryResult(battle.GameId)`. Ведущий использует сохранённый итог уже освобождённой игры. При повторной доставке `service.RecordResult(battle.GameId, final)` возвращает прежнюю запись без повторного начисления. История, статистика и ожидающие записи хранятся в памяти экземпляра `LocalParticipation`.
+
+[Контракт публикации](docs/designs/player-participation.md#итог-и-повтор-записи) · [Сценарии победы, ничьей и отказа записи](SpaceBattle.Tests/Integration/BattleResultTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~BattleResultTests`.
 
 ## Полная проверка
 

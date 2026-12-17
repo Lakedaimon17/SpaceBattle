@@ -2,10 +2,10 @@ namespace SpaceBattle.Lib;
 
 public static class Matchmaking
 {
-    internal static void RegisterDefaults()
+    internal static void RegisterDefaults(Func<MatchHistory> history)
     {
         Register(new FewestMeetingsStrategy());
-        RegisterHistory(() => new MatchHistory());
+        RegisterHistory(history);
         RegisterDeclinePolicy((_, _) => true);
     }
 

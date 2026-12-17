@@ -111,6 +111,14 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 
 **Проверка.** [ReactionTests.cs](SpaceBattle.Tests/Geometry/ReactionTests.cs) · `MeteorSourceAllowsIndependentReplacementInEitherOrder`. Подключи отскок до и после источника. В обоих случаях следующий шаг использует изменённую скорость.
 
+### G20. На пустом тике правило победы получает пустого участника
+
+**Причина.** [BattleTick](SpaceBattle.Lib/Composition/BattleTick.cs) вызывает `Battle.Evaluate` и для фазы `Contacts`. Если правило передаёт `BattleChange.Participant` прямо в `BattleOutcome.Victory`, пустой тик приводит к `ArgumentNullException`.
+
+**Решение.** Для победы по первому движению проверь вид события `Order`, действие `Move` и наличие участника. Для прочих событий верни `BattleOutcome.InProgress`.
+
+**Проверка.** [BattleResultTests.cs](SpaceBattle.Tests/Integration/BattleResultTests.cs) · `ConflictingOutcomeOrTickAndUnknownGameDoNotChangePublishedResults`. Пустой тик оставляет бой активным, последующее движение даёт победу на втором тике.
+
 ## Сборка тестов
 
 ### G13. Первый прогон завершается с CS1513 до запуска тестов

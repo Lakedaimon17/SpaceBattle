@@ -60,7 +60,12 @@ public sealed class LocalGames
         using var entered = GameScopes.Enter(_games[gameId]);
         var orders = prepare();
         var result = Ioc.Resolve<BattleTick>("Battle.Tick").Advance(orders);
-        if (result.Outcome.IsFinished) Finish(gameId);
+        if (result.Outcome.IsFinished)
+        {
+            var completed = Ioc.Resolve<Action<TickResult>>("Battle.Completed");
+            Finish(gameId);
+            completed(result);
+        }
         return result;
     }
 
