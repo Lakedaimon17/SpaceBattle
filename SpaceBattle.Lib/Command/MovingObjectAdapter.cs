@@ -18,6 +18,6 @@ namespace SpaceBattle.Lib.Command
             set => _data["Position"] = value;
         }
         
-        public Vector Velocity => (Vector)_data["Velocity"];
+        public Vector Velocity => ComputedVelocity.Read(_data);
     }
 }

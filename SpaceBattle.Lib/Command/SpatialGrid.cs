@@ -3,6 +3,7 @@
     public class SpatialGrid
     {
         private readonly double _cellSize;
+        internal double CellSize => _cellSize;
         private readonly Dictionary<(int x, int y), HashSet<Guid>> _grid = new();
 
         public SpatialGrid(double cellSize)

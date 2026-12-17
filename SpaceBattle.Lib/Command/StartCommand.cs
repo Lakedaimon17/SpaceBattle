@@ -12,7 +12,8 @@ public class StartCommand : ICommand
     private readonly Action<ICommand> _withdraw;
     private readonly ICommand _inactive;
     private readonly Action<ICommand, bool> _recordRepeat;
-    private readonly Func<Action>? _captureRollback;
+    private readonly Action<bool, Action> _executeStep;
+    private readonly ActionJournal? _journal;
 
     public StartCommand(IDictionary<string, object> gameObject, string cmdType)
         : this(gameObject, cmdType, Receiver(gameObject), () => true,
@@ -21,7 +22,7 @@ public class StartCommand : ICommand
 
     internal StartCommand(IDictionary<string, object> target, string action, ICommandReceiver receiver, Func<bool> ready,
         Func<ICommand> buildStep, Action<ICommand> withdraw, ICommand inactive, Action<ICommand, bool> recordRepeat,
-        Func<Action>? captureRollback = null)
+        Action<bool, Action>? executeStep = null, ActionJournal? journal = null)
     {
         _target = target;
         _action = action;
@@ -31,7 +32,8 @@ public class StartCommand : ICommand
         _withdraw = withdraw;
         _inactive = inactive;
         _recordRepeat = recordRepeat;
-        _captureRollback = captureRollback;
+        _executeStep = executeStep ?? ((_, run) => run());
+        _journal = journal;
     }
 
     private static ICommandReceiver Receiver(IDictionary<string, object> target) =>
@@ -56,25 +58,27 @@ public class StartCommand : ICommand
         injectable.Inject(new Callback(() =>
         {
             if (!IsCurrent()) return;
-            Action? rollback = null;
             try
             {
                 var executed = _ready();
-                if (executed)
+                _executeStep(executed, () =>
                 {
-                    rollback = _captureRollback?.Invoke();
-                    step.Execute();
-                }
-                if (IsCurrent()) send.Execute();
-                _recordRepeat(shell, executed);
+                    if (executed) step.Execute();
+                    if (IsCurrent()) send.Execute();
+                    _recordRepeat(shell, executed);
+                });
             }
             catch
             {
-                try { rollback?.Invoke(); }
-                finally { Cancel(); }
+                Cancel();
                 throw;
             }
         }));
+        _journal?.Record(() =>
+        {
+            // A failed initial send already cancels the shell in the local catch.
+            if (IsCurrent()) Cancel();
+        });
         _target.Add(key, shell);
         try { send.Execute(); }
         catch { Cancel(); throw; }

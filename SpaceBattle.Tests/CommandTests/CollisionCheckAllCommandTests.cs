@@ -24,6 +24,48 @@ public class CollisionCheckAllCommandTests : ScopedTest
     }
 
     [Fact]
+    public void CrossingFarFromFinalCellsIsHandledOnceWithoutPrepopulatingGrid()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var start = new Dictionary<Guid, Vector> { [a] = new(-50, 0), [b] = new(40, 0) };
+        _registry[a] = new Dictionary<string, object> { ["Type"] = "Ship", ["Position"] = new Vector(60, 0) };
+        _registry[b] = new Dictionary<string, object> { ["Type"] = "Ship", ["Position"] = new Vector(-70, 0) };
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Snapshot", (object[] _) => start).Execute();
+        var hits = new List<(Guid, Guid)>();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Handle", (object[] args) =>
+        {
+            hits.Add(((Guid)args[0], (Guid)args[1]));
+            return new EmptyCommand();
+        }).Execute();
+        new CollisionCheckAllCommand().Execute();
+        var pair = Assert.Single(hits);
+        Assert.True(pair == (a, b) || pair == (b, a));
+    }
+
+    [Fact]
+    public void ReplacingAnObjectDuringReactionInvalidatesItsRemainingPairs()
+    {
+        var ids = Enumerable.Range(1, 3).Select(i => new Guid(i, 0, 0, new byte[8])).ToArray();
+        foreach (var id in ids)
+            _registry[id] = new Dictionary<string, object> { ["Type"] = "Ship", ["Position"] = new Vector(0, 0) };
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Snapshot",
+            (object[] _) => new Dictionary<Guid, Vector>()).Execute();
+        int reactions = 0;
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Handle", (object[] args) =>
+        {
+            Assert.Equal(ids[0], args[0]);
+            Assert.Equal(ids[1], args[1]);
+            reactions++;
+            _registry[ids[2]] = new Dictionary<string, object>(_registry[ids[2]]);
+            _registry.Remove(ids[1]);
+            return new EmptyCommand();
+        }).Execute();
+        new CollisionCheckAllCommand().Execute();
+        Assert.Equal(1, reactions);
+    }
+
+    [Fact]
     public void NonCollidingNeighborsAndObjectsWithoutPositionsAreSkipped()
     {
         Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Snapshot",

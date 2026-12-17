@@ -2,12 +2,20 @@
 
 public class InitCollisionSystemCommand : ICommand
 {
+    private readonly CollisionTable? _table;
+
+    public InitCollisionSystemCommand() { }
+    public InitCollisionSystemCommand(CollisionTable table) => _table = table;
+
     public void Execute()
     {
-        new PrepareCollisionDataCommand().Execute();
-        new LoadCollisionDataCommand().Execute();
+        if (_table == null)
+        {
+            new PrepareCollisionDataCommand().Execute();
+            new LoadCollisionDataCommand().Execute();
+        }
 
-        var grid = new SpatialGrid(5.0);
+        var grid = new SpatialGrid(2.0);
         Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Grid",
             (Func<object[], object>)(_ => grid)).Execute();
 
@@ -18,6 +26,7 @@ public class InitCollisionSystemCommand : ICommand
             (Func<object[], object>)(_ => new SnapshotPositionsCommand())).Execute();
 
         Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.CheckAll",
-            (Func<object[], object>)(_ => new CollisionCheckAllCommand())).Execute();
+            (Func<object[], object>)(_ => _table == null ? new CollisionCheckAllCommand()
+                : new CollisionCheckAllCommand(_table))).Execute();
     }
 }

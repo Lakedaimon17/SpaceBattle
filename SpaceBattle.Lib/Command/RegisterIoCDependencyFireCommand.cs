@@ -28,13 +28,14 @@ public class RegisterIoCDependencyFireCommand : ICommand
                 throw new ArgumentException("The duel requires a two-dimensional firing position.");
         }));
         LocalGameComposition.Register("Fire.Projectile", args => DuelProfile.Projectile((IDictionary<string, object>)args[0]));
+        LocalGameComposition.Register("Fire.Compose", args => args[1]);
         Ioc.Resolve<App.ICommand>("IoC.Register", "Commands.Fire",
             (Func<object[], object>)(args =>
             {
                 var ship = (IDictionary<string, object>)args[0];
                 DuelProfile.OwnerOf(ship);
                 ReadPose(ship);
-                return new FireCommand(ship);
+                return Ioc.Resolve<ICommand>("Fire.Compose", ship, new FireCommand(ship));
             })).Execute();
     }
 }

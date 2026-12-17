@@ -17,6 +17,7 @@ public class SpatialGridTests
         var id3 = Guid.NewGuid();
 
         grid.Add(id1, new Vector(5, 5));
+        grid.Update(id1, new Vector(5, 5), new Vector(6, 6));
         grid.Add(id2, new Vector(15, 5));
         grid.Add(id3, new Vector(100, 100));
 

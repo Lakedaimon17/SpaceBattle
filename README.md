@@ -27,6 +27,198 @@ dotnet test SpaceBattle.sln --no-build
 
 Локальную дуэль R2 можно запустить командой `dotnet test SpaceBattle.sln --filter FullyQualifiedName~LocalBattleTests`. [Тесты дуэли](SpaceBattle.Tests/Integration/LocalBattleTests.cs) создают флотилии, выдают права и продвигают тики через `LocalGames.Advance`. [Контракт локального боя](docs/designs/local-battle.md) описывает вход и точки расширения.
 
+Движение с топливом подключается вызовом `FuelMovement.Register(2)` в настройке одной игры. [Контракт движения](docs/designs/movement-rules.md) описывает поля корабля и тариф. Команда `dotnet test SpaceBattle.sln --filter FullyQualifiedName~Fuel` запускает [проверки команд](SpaceBattle.Tests/CommandTests/FuelCommandTests.cs) и [сценарии двух игр](SpaceBattle.Tests/Integration/FuelMovementTests.cs), включая сбои списания и отправки повтора.
+
+Для корабля с `Speed` каждое чтение `Velocity` заново вычисляет вектор из текущих `Speed` и `Angle`. Снаряд и корабль без `Speed` используют заданный вектор. Вызов `ComputedVelocity.Register()` при настройке `LocalGames.Create` делает `Speed` обязательным для всех кораблей этой игры. Команда `dotnet test SpaceBattle.sln --filter FullyQualifiedName~CodeGeneration` проверяет [фабрики и кеш](SpaceBattle.Tests/CommandTests/CodeGenerationFactoryTests.cs), [движение двух игр и подключение новой способности](SpaceBattle.Tests/Integration/CodeGenerationTests.cs). [Контракт модуля](docs/designs/code-generation.md) описывает ключи и область регистраций.
+
+## Игровые правила R3.3
+
+Внутри настройки `LocalGames.Create` подключите нужные модули. В этом примере корабль тратит две единицы топлива за шаг. Эффект `DoubleTurn` удваивает поворот в течение трёх тиков после активации.
+
+```csharp
+FuelMovement.Register(2);
+Ammunition.Register();
+Refueling.Register(maxDistance: 2, capacity: 6, maxAmount: 2);
+Meteorites.Register(firstTick: 2, period: 3, limit: 2,
+    origin: new Vector(-4, 4), velocity: new Vector(1, 0),
+    outside: p => p.Coordinates[0] > 4);
+ActionEffects.Register(new ActionEffect("DoubleTurn", "Rotate", 3,
+    (_, turn) => new MacroCommand(new[] { turn, turn })));
+```
+
+У кораблей задайте целый `Fuel`, у стрелка также целый `Ammo`. Для передачи двух единиц используйте `new LocalOrder(player, "Refuel", sourceId, recipientId, 2)`. Игроку нужны право `Refuel` на заправщик и `ReceiveFuel` на получателя. Для активации используйте `new LocalOrder(player, "ActivateEffect", shipId, "DoubleTurn")` с правом `ActivateEffect`.
+
+[Контракты модулей](docs/designs/game-rules.md#подключение-правил-r33) · [Пример двух игр](SpaceBattle.Tests/Integration/GameRulesTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~GameRulesTests`. Контакты метеоритов входят в [R3.6](ROADMAP.md#r36-сменные-реакции-и-декораторы).
+
+## Подготовленная геометрия R3.4
+
+[Профиль и формат файла](docs/designs/collisions.md#подключение-r34) задают предел движения и каталог форм. Подготовьте файл один раз при выпуске версии профиля. Загрузите его до создания игр.
+
+```csharp
+var profile = CollisionProfile.First();
+using (var output = File.Create("first.sbc"))
+    CollisionTable.Generate(output, profile);
+
+using var input = File.OpenRead("first.sbc");
+var table = CollisionTable.Load(input, profile);
+var games = new LocalGames(table.Register);
+var id = Guid.NewGuid();
+games.Create(id, () =>
+{
+    Meteorites.Register(1, 1, 1, new Vector(-4, 0), new Vector(1, 0),
+        _ => false, radius: 1);
+});
+var first = games.Advance(id);
+var second = games.Advance(id);
+```
+
+Чтобы подключить таблицу только к одной игре, вызовите `table.Register()` внутри `Create`. Без регистрации сохраняется дуэль по радиусам. [Тесты таблицы](SpaceBattle.Tests/Geometry/CollisionTableTests.cs) воспроизводят подготовку, загрузку, совместное использование и сравнение с эталоном. [Тесты боя](SpaceBattle.Tests/Geometry/PreparedBattleTests.cs) показывают выбор формы, поворот и отказ с откатом.
+
+## Поиск и обработка контактов R3.5
+
+После `games.Advance(id)` поле `TickResult.Collisions` показывает результат штатного поиска. `OccupiedCells` даёт число занятых ячеек, `CandidateCount` — число уникальных пар после проверки границ. В `Contacts` попадают геометрические контакты до применения правил игры. Время указано в миллионных долях тика. По результату `TickResult.Outcome` можно отличить взаимное уничтожение последних кораблей от победы одной стороны.
+
+[Правила поиска и группировки](docs/designs/collisions.md#поиск-в-кадре-r35) · [Сцены из 300 объектов](SpaceBattle.Tests/Geometry/SweptGridTests.cs) · [Проверки отката и исхода](SpaceBattle.Tests/Geometry/ContactGroupTests.cs)
+
+## Реакции на контакт R3.6
+
+Внутри `LocalGames.Create` подключите [таблицу с нормалями](#подготовленная-геометрия-r34) и правила игры. Если таблицу уже зарегистрировали в `new LocalGames(table.Register)`, достаточно добавить правила.
+
+```csharp
+ContactReactions.Destroy("Ship", "Ship");
+ContactReactions.Bounce("Ship", "Ship", effect: "Shield", duration: 3);
+ContactReactions.Ghost("Pass", duration: 3);
+```
+
+Приказ `new LocalOrder(player, "ActivateEffect", shipId, "Shield")` в тике 10 заменяет уничтожение двух кораблей отскоком в тиках 10–12. С тика 13 снова действует уничтожение. Позиции завершённого кадра сохраняются. Следующий шаг читает новую скорость. Для корабля с вычисляемой скоростью меняются только `Speed` и `Angle`.
+
+Эффект `Pass` пропускает реакцию до выбора цели. В отчёте контакт остаётся. Модуль `Meteorites.Register` по умолчанию удаляет корабль и метеорит при столкновении. Чтобы изменить это правило, зарегистрируйте реакцию для пары `"Ship", "Meteorite"`.
+
+[Контракт и порядок выбора](docs/designs/game-rules.md#подключение-реакций-r36) · [Примеры двух игр и отката](SpaceBattle.Tests/Geometry/ReactionTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~ReactionTests`.
+
+## Сквозная приёмка R3.7
+
+[Сценарий двух игр](docs/designs/game-rules.md#сквозной-бой-r37) объединяет движение с топливом, дозаправку, ограниченный боезапас, метеорит и временные эффекты. Отдельно проверяются дополнительное ограничение движения и сбой восстановления. Из корня решения запустите следующие проверки в PowerShell.
+
+```powershell
+dotnet test SpaceBattle.sln --filter 'FullyQualifiedName~GameRulesTests'
+dotnet test SpaceBattle.sln -c Release --filter 'FullyQualifiedName~FirstProfileFitsBudgetAndFindsSimultaneousCrossings' --logger 'console;verbosity=detailed'
+```
+
+Второй запуск выводит [измерения первого профиля](docs/designs/collisions.md#измерения-r37). Для повторения [серии замеров](docs/designs/collisions.md#результаты-замеров-r37) запустите вторую команду трижды в отдельной сессии PowerShell с `$env:DOTNET_TieredCompilation = '0'`. Время зависит от компьютера и нагрузки. Тесты проверяют результаты запросов и бюджет памяти.
+
+## Регистрация и вход R4.1
+
+Создайте один экземпляр [LocalParticipation](SpaceBattle.Lib/Composition/LocalParticipation.cs) для игроков, которые участвуют в нескольких боях. Встроенное хранилище живёт в памяти этого экземпляра. При перезапуске приложения записи теряются.
+
+```csharp
+using SpaceBattle.Lib;
+
+static PlayerContext RegisterAndLogin(LocalParticipation service, string login, string password)
+{
+    service.Register(login, password);
+    return service.Login(login, password);
+}
+```
+
+При повторном входе достаточно вызвать `service.Login(login, password)`. Полученный контекст принадлежит этому сервису. Вызов `service.RequirePlayer(context)` проверяет его и возвращает ID. Право на действие в конкретной игре проверяется отдельно. Автоматическое назначение боёв и выдача прав запланированы в R4.5–R4.6.
+
+[Контракт и подмена хранилища](docs/designs/player-participation.md#регистрация-и-вход-r41) · [Проверки](SpaceBattle.Tests/Integration/PlayerIdentityTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~PlayerIdentityTests`.
+
+## Загрузка программ R4.2
+
+Используйте контекст, который вернул `service.Login`. По умолчанию принимаются исходные тексты Python и JavaScript размером до 65 536 байт UTF-8 включительно. Сервис проверяет текстовый формат, сохраняет отступы и переводы строк. Загрузка не проверяет синтаксис языка и не запускает программу.
+
+```csharp
+var v1 = service.UploadProgram(player, "python", "print(1)");
+var v2 = service.UploadProgram(player, "python", "print(2)");
+var original = service.GetProgram(player, v1.Id); // print(1)
+var latest = service.GetLatestProgram(player);   // v2
+```
+
+До первой загрузки `GetLatestProgram` возвращает `null`. При отказе предыдущие версии и их номера сохраняются. Версии доступны владельцу до освобождения сервиса. Для своего формата подключите проверку при создании экземпляра.
+
+```csharp
+var custom = new LocalParticipation(() =>
+    ProgramValidators.Register("route", source =>
+    {
+        if (source != "WAIT") throw new FormatException("Expected WAIT.");
+    }));
+```
+
+Общая проверка текста выполняется и для нового языка. [Контракт и ограничения](docs/designs/player-participation.md#загрузка-и-версии-программ-r42) · [Тесты загрузки и изоляции](SpaceBattle.Tests/Integration/PlayerProgramTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~PlayerProgramTests`.
+
+## Заявки R4.3
+
+С контекстом `player` и версией `v1` из предыдущего примера можно подать несколько заявок. Каждая заявка хранит отдельный набор вариантов боя.
+
+```csharp
+var victory = new RuleDescriptor("Victory.LastFleet");
+var standard = new BattleConfiguration(2, [victory]);
+var fuel = new BattleConfiguration(2, [victory, new("FuelMovement", ("Cost", "2"))]);
+
+var first = service.SubmitApplication(player, v1.Id, standard, fuel);
+var second = service.SubmitApplication(player, v1.Id, fuel);
+service.WithdrawApplication(player, first.Id);
+var active = service.GetApplication(player, second.Id); // Active
+service.StopParticipation(player);
+var history = service.GetApplications(player); // обе заявки отозваны
+```
+
+Полученные ранее снимки сохраняют своё состояние. Для повторного участия подайте новую заявку. Запущенные игры продолжаются.
+
+Дополнительное правило регистрируется при создании сервиса. В примере условие ничьей по времени заменяет стандартное условие победы в выбранной конфигурации.
+
+```csharp
+var timed = new LocalParticipation(() =>
+    BattleRules.Register("Victory.TimeLimit", parameters =>
+    {
+        var ticks = parameters.Integer("Ticks", 1);
+        Func<object[], object> evaluate = _ =>
+            Ioc.Resolve<long>("Battle.Time") >= ticks ? BattleOutcome.Draw : BattleOutcome.InProgress;
+        return () => Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.Evaluate", evaluate).Execute();
+    }));
+var limit = new BattleConfiguration(2, [new("Victory.TimeLimit", ("Ticks", "10"))]);
+var prepared = timed.PrepareConfiguration(limit);
+```
+
+Подготовка проверяет параметры. Действие `prepared.Configure` предназначено для вызова внутри настройки отдельной игры. Подбор описан в [R4.4](#подбор-и-согласие-r44). Назначение относится к R4.5. [Контракт и встроенные правила](docs/designs/player-participation.md#заявки-и-прекращение-участия-r43) · [Тесты](SpaceBattle.Tests/Integration/ApplicationTests.cs).
+
+## Подбор и согласие R4.4
+
+Ведущий вызывает `Match()` для подбора одного состава. Игроки видят свои предложения через `GetProposals` и подтверждают конкретный ID. Пример использует два контекста одного сервиса и версии программ их владельцев.
+
+```csharp
+var duel = new BattleConfiguration(2, [new("Victory.LastFleet")]);
+service.SubmitApplication(playerA, programA.Id, duel);
+service.SubmitApplication(playerB, programB.Id, duel);
+
+var proposal = service.Match();
+if (proposal is not null)
+{
+    service.ConfirmProposal(playerA, proposal.Id);
+    service.ConfirmProposal(playerB, proposal.Id);
+    var agreed = service.GetProposal(playerA, proposal.Id); // Confirmed
+}
+```
+
+При отсутствии подходящего состава `Match()` возвращает `null`. Ведущий может повторить вызов после изменения очереди. Сервис выбирает наименьшую сумму прошлых встреч по всем парам. При равенстве преимущество у более ранних заявок.
+
+До назначения любой участник может вызвать `service.DeclineProposal(playerA, proposal.Id)` со своим контекстом. Заявки остаются активными. Тот же набор ID больше не предлагается. Чтобы снять заявку, вызовите `WithdrawApplication`. Чтобы прекратить подбор по всем своим заявкам, вызовите `StopParticipation`.
+
+До R4.7 по умолчанию история пуста. Пример регистрации данных о двух прошлых встречах одних и тех же игроков использует ID из их учётных записей.
+
+```csharp
+var history = new MatchHistory();
+var withHistory = new LocalParticipation(() =>
+    Matchmaking.RegisterHistory(() => history));
+var a = withHistory.Register("pilot-a", "demo-a");
+var b = withHistory.Register("pilot-b", "demo-b");
+history = new MatchHistory((a, b), (b, a));
+```
+
+Для своей стратегии реализуйте `IMatchStrategy.Select` и вызовите `Matchmaking.Register(strategy)` в настройке сервиса. [Контракт](docs/designs/player-participation.md#подбор-и-согласие-r44) · [Тесты](SpaceBattle.Tests/Integration/MatchmakingTests.cs).
+
 ## Полная проверка
 
 ```powershell

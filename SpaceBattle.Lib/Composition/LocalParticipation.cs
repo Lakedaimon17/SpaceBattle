@@ -1,0 +1,129 @@
+namespace SpaceBattle.Lib;
+
+public sealed class LocalParticipation
+{
+    private readonly object _scope;
+    private readonly object _issuer = new();
+    private readonly IPlayerIdentity _identity;
+    private readonly ProgramCatalog _programs = new();
+    private readonly ApplicationCatalog _applications = new();
+
+    public LocalParticipation(Action? configure = null)
+    {
+        var defaults = GameScopes.CreateCatalog();
+        using (GameScopes.Enter(defaults))
+        {
+            var accounts = new MemoryPlayerIdentity();
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Participation.Identity",
+                (object[] _) => accounts).Execute();
+            ProgramValidators.RegisterDefaults();
+            BattleRules.RegisterDefaults();
+            Matchmaking.RegisterDefaults();
+        }
+
+        _scope = GameScopes.Create(defaults);
+        using var entered = GameScopes.Enter(_scope);
+        configure?.Invoke();
+        _identity = Ioc.Resolve<IPlayerIdentity>("Participation.Identity");
+    }
+
+    public string Register(string login, string password)
+    {
+        Validate(login, password);
+        using var entered = GameScopes.Enter(_scope);
+        return ValidId(_identity.Register(login, password));
+    }
+
+    public PlayerContext Login(string login, string password)
+    {
+        Validate(login, password);
+        using var entered = GameScopes.Enter(_scope);
+        var id = _identity.Verify(login, password)
+            ?? throw new UnauthorizedAccessException("Invalid login or password.");
+        return new PlayerContext(ValidId(id), _issuer);
+    }
+
+    public string RequirePlayer(PlayerContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (!ReferenceEquals(context.Issuer, _issuer))
+            throw new UnauthorizedAccessException("This player context belongs to another service.");
+        return context.PlayerId;
+    }
+
+    public PlayerProgramVersion UploadProgram(PlayerContext context, string language, string source)
+    {
+        var playerId = RequirePlayer(context);
+        using var entered = GameScopes.Enter(_scope);
+        var code = ProgramValidators.Validate(language, source);
+        return _programs.Add(playerId, code, source);
+    }
+
+    public PlayerProgramVersion GetProgram(PlayerContext context, Guid versionId) =>
+        _programs.Get(RequirePlayer(context), versionId);
+
+    public PlayerProgramVersion? GetLatestProgram(PlayerContext context) =>
+        _programs.Latest(RequirePlayer(context));
+
+    public (BattleConfiguration Configuration, Action Configure) PrepareConfiguration(BattleConfiguration configuration)
+    {
+        using var entered = GameScopes.Enter(_scope);
+        return BattleRules.Prepare(configuration);
+    }
+
+    public BattleApplication SubmitApplication(PlayerContext context, Guid versionId,
+        params BattleConfiguration[] configurations)
+    {
+        var version = GetProgram(context, versionId);
+        ArgumentNullException.ThrowIfNull(configurations);
+        if (configurations.Length == 0)
+            throw new ArgumentException("Expected at least one configuration.", nameof(configurations));
+        var choices = configurations.Select(item => PrepareConfiguration(item).Configuration).ToArray();
+        return _applications.Add(version, choices);
+    }
+
+    public BattleApplication GetApplication(PlayerContext context, Guid applicationId) =>
+        _applications.Get(RequirePlayer(context), applicationId);
+
+    public IReadOnlyList<BattleApplication> GetApplications(PlayerContext context) =>
+        _applications.List(RequirePlayer(context));
+
+    public void WithdrawApplication(PlayerContext context, Guid applicationId) =>
+        _applications.Withdraw(RequirePlayer(context), applicationId);
+
+    public void StopParticipation(PlayerContext context) =>
+        _applications.Stop(RequirePlayer(context));
+
+    public MatchProposal? Match()
+    {
+        using var entered = GameScopes.Enter(_scope);
+        return _applications.Match(Ioc.Resolve<IMatchStrategy>("Participation.Match"),
+            Ioc.Resolve<MatchHistory>("Participation.History"));
+    }
+
+    public MatchProposal GetProposal(PlayerContext context, Guid proposalId) =>
+        _applications.Proposal(RequirePlayer(context), proposalId);
+
+    public IReadOnlyList<MatchProposal> GetProposals(PlayerContext context) =>
+        _applications.Proposals(RequirePlayer(context));
+
+    public void ConfirmProposal(PlayerContext context, Guid proposalId) =>
+        _applications.Confirm(RequirePlayer(context), proposalId);
+
+    public void DeclineProposal(PlayerContext context, Guid proposalId)
+    {
+        var playerId = RequirePlayer(context);
+        using var entered = GameScopes.Enter(_scope);
+        _applications.Decline(playerId, proposalId,
+            Ioc.Resolve<Func<string, MatchProposal, bool>>("Participation.CanDecline"));
+    }
+
+    private static void Validate(string login, string password)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(login);
+        ArgumentException.ThrowIfNullOrWhiteSpace(password);
+    }
+
+    private static string ValidId(string id) => !string.IsNullOrWhiteSpace(id) ? id
+        : throw new InvalidOperationException("The identity provider returned an empty player ID.");
+}

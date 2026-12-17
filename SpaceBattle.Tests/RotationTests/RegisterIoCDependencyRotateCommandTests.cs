@@ -5,11 +5,6 @@ namespace SpaceBattle.Tests;
 
 public class RegisterIoCDependencyRotateCommandTests : ScopedTest
 {
-    public RegisterIoCDependencyRotateCommandTests()
-    {
-        Angle.Denominator = 8;
-    }
-
     [Fact]
     public void RegisterRotateCommandDependency_ShouldResolveRotateCommand()
     {

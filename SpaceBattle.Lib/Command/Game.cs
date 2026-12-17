@@ -30,17 +30,20 @@ namespace SpaceBattle.Lib.Command
             }
         }
 
-        internal static Exception? ExecuteCommand(ICommand command, Action? rollback = null)
+        internal static Exception? ExecuteCommand(ICommand command, Action? execute = null) =>
+            Attempt(execute ?? command.Execute, () => command);
+
+        internal static Exception? Attempt(Action execute, Func<ICommand> failedCommand)
         {
             try
             {
-                command.Execute();
+                execute();
                 return null;
             }
             catch (Exception error)
             {
-                rollback?.Invoke();
-                Ioc.Resolve<ICommand>("ExceptionHandler", error, command).Execute();
+                Ioc.Resolve<ICommand>("ExceptionHandler", error, failedCommand()).Execute();
+                if (error is ActionRollbackException) throw;
                 return error;
             }
         }

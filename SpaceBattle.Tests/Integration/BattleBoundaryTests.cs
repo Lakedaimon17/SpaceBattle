@@ -185,6 +185,7 @@ public sealed class BattleBoundaryTests : ScopedTest
             }));
         });
         var result = Tick();
+        Assert.Equal(new[] { 250_000, 750_000 }, result.Collisions!.Contacts.Select(c => c.Time));
         Assert.Equal(1, hits);
         Assert.Equal(new Vector(100, 0), result.Positions[replacement]);
         Assert.False(result.Outcome.IsFinished);

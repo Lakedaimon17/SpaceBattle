@@ -237,10 +237,11 @@ public class BattleAcceptanceTests : ScopedTest
         Create(() =>
         {
             Add(other, "B", 3, 0);
-            foreach (var x in new[] { 0, 2 })
+            // The first hit at 1/4 moves the second target before its recorded hit at 1/2.
+            foreach (var (x, speed) in new[] { (0, 2), (2, 1) })
             {
                 var shot = Guid.NewGuid();
-                Add(shot, "A", x, 2, "Projectile");
+                Add(shot, "A", x, speed, "Projectile");
                 Ioc.Resolve<ICommand>("Actions.Start",
                     Ioc.Resolve<IDictionary<string, object>>("Game.Registry.GetObject", shot), "Move").Execute();
             }
@@ -250,7 +251,11 @@ public class BattleAcceptanceTests : ScopedTest
                 Ioc.Resolve<ICommand>("Game.Registry.Delete", args[0]).Execute();
                 Ioc.Resolve<ICommand>("Game.Registry.Delete", args[1]).Execute();
                 if (hits == 1)
+                {
+                    Assert.Equal(_b, args[1]);
                     Ioc.Resolve<IDictionary<string, object>>("Game.Registry.GetObject", other)["Position"] = new Vector(30, 0);
+                }
+                else Assert.Equal(other, args[1]);
             }));
         });
         _games.Advance(_game);
