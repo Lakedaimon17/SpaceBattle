@@ -194,15 +194,65 @@ public sealed class StepExecutionTests : ScopedTest
         Assert.Same(caller, Scope);
     }
 
+    [Theory]
+    [InlineData(true, "Skip")]
+    [InlineData(false, "Move")]
+    public void DirectTicksCannotConsumeAnUnclaimedReply(bool viaService, string action)
+    {
+        var game = new Duel(Service());
+        var step = game.Open();
+        var before = game.View;
+        var receipt = game.Reply(step, game.A, action);
+        void LocalTick()
+        {
+            if (viaService) game.Service.Advance(game.Id);
+            else game.Service.Games.Advance(game.Id);
+        }
+
+        Assert.Throws<InvalidOperationException>(LocalTick);
+        Assert.Equal(StepState.Waiting, step.Poll());
+        Assert.Same(receipt, game.Reply(step, game.A, action));
+        game.Reply(step, game.B);
+        Assert.Throws<InvalidOperationException>(LocalTick);
+        Assert.Equal(StepState.Ready, step.Poll());
+        Assert.Same(before, game.View);
+        Assert.Equal(1, game.Service.AdvanceStep(step)!.Number);
+        var outcome = Assert.Single(game.Agent.Outcomes);
+        Assert.Same(receipt, outcome.Receipt);
+        Assert.Equal(action == "Skip" ? ReplyEffect.Skipped : ReplyEffect.Executed, outcome.Effect);
+        LocalTick();
+        Assert.Equal(2, game.View.Number);
+    }
+
+    [Fact]
+    public void ManuallyClaimedOrderUsesItsSingleQueueSlotOnlyOnce()
+    {
+        var game = new Duel(Service(() => StartingFleets.Register(assignment =>
+        {
+            StartingFleets.Configure(assignment);
+            LocalGames.LimitCommands(1, _ => { });
+        })));
+        var step = game.Open();
+        game.Reply(step, game.A, "Move");
+        game.Reply(step, game.B);
+        var order = step.TakeReady()![0].Order!;
+
+        var tick = game.Service.Advance(game.Id, order);
+        Assert.Equal(OrderStatus.Executed, Assert.Single(tick.Orders).Status);
+        Assert.Equal(new Vector(1, 0), tick.Positions[game.Ship]);
+    }
+
     [Fact]
     public void NestedNetworkEntryCannotAttachItsReceiptsToALocalTick()
     {
         var game = new Duel(Service());
         var step = game.Open();
-        game.Reply(step, game.A);
-        game.Reply(step, game.B);
+        // An unanswered step may be superseded locally. Its deadline expires inside the tick.
         game.Service.Games.Schedule(game.Id, new Command(() =>
         {
+            Assert.Null(step.TryReceive(game.A, new(game.Id, 0, "Skip"), () => true));
+            Assert.Equal(0, step.AnswerCount);
+            _clock.Now = step.Window.Ticks;
             Assert.Throws<InvalidOperationException>(() => game.Service.AdvanceStepCommand(step));
             Assert.Equal(StepState.Ready, step.Poll());
         }));

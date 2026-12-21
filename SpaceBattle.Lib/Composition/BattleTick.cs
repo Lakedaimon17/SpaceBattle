@@ -56,6 +56,8 @@ internal sealed class BattleTick
     internal readonly Queue<ICommand> Queue = new();
     private int _capacity = int.MaxValue;
     private int _reserved;
+    // null means no unclaimed replies. Skip and Stop claim the step even when they cost zero.
+    private int? _replySlots;
     private Action<int> _observe = _ => { };
 
     internal void Limit(int capacity, Action<int> observe)
@@ -64,17 +66,19 @@ internal sealed class BattleTick
         _observe = observe;
     }
 
-    private int Depth => Queue.Count + _events.Count + _pending.Count + _reserved;
+    private int Depth => Queue.Count + _events.Count + _pending.Count + _reserved + _replySlots.GetValueOrDefault();
 
     // Skip uses only a participant seat. Stop cancels an existing repeat, even at capacity.
     internal bool TryReserve(PlayerOrder? order, Func<bool> reserveReady)
     {
         var cost = order is null or { Action: "Stop" } ? 0 : 1;
-        if (Depth + cost > _capacity || !reserveReady()) return false;
-        _reserved += cost;
+        if (_running || Depth + cost > _capacity || !reserveReady()) return false;
+        _replySlots = _replySlots.GetValueOrDefault() + cost;
         _observe(Depth);
         return true;
     }
+
+    internal void ClaimAnswers() => _replySlots = null;
 
     internal void RequireSpace(int count)
     {
@@ -220,8 +224,9 @@ internal sealed class BattleTick
         if (orders is not null)
         {
             CheckActive();
-            // Network orders already reserved a slot at admission.
-            RequireSpace(orders.Count(o => o.Receipt is null && o.Action != "Stop"));
+            if (_replySlots.HasValue) throw new InvalidOperationException("The step has unclaimed replies.");
+            // TakeReady released the reply slots. Count each incoming order once.
+            RequireSpace(orders.Count(o => o.Action != "Stop"));
         }
         if (_running) throw new InvalidOperationException("Tick already in progress.");
         _running = true;

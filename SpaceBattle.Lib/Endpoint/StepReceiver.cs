@@ -117,6 +117,7 @@ public sealed class StepReceiver
         var batch = _players.Select((player, i) =>
             _answers[i] ?? new StepAnswer(player, null, null, null)).ToArray();
         _state = StepState.Claimed;
+        _tick.ClaimAnswers();
         return Array.AsReadOnly(batch);
     }
 }

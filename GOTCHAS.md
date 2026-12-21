@@ -125,6 +125,14 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 
 ## Сборка тестов
 
+### G46. Проверка покрытия принимает отчёт без сервера
+
+**Причина.** При проверке только классов библиотеки и общих счётчиков отчёт без `SpaceBattle.Server` может показать 100% покрытия.
+
+**Решение.** [Скрипт покрытия](scripts/test-coverage.ps1) проверяет наличие строк кода в каждом из двух пакетов до сравнения общих счётчиков.
+
+**Проверка.** В двух копиях полного отчёта удалите по одному элементу `package`, сохранив общие счётчики. Команда `pwsh -NoProfile -File ./scripts/test-coverage.ps1 -Report <путь>` должна отклонить каждую копию с именем отсутствующего пакета и принять исходный отчёт с полным покрытием.
+
 ### G35. После остановки агента Windows не удаляет временный файл программы
 
 **Причина.** При немедленном выходе из теста после очередного `state` агент может уже открыть файл следующего шага. Вызов `Kill` запускает остановку процесса, но дескриптор ещё может оставаться открытым. Удаление файла в `finally` давало IOException в двух сценариях.
@@ -153,7 +161,7 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 
 **Причина.** При политике `RemoteSigned` PowerShell может отклонить неподписанный `verify.ps1` с отметкой загрузки. Отдельный симптом в ограниченном окружении — MSBuild отменяет сборку с нулём ошибок компиляции или предупреждением MSB5021. По одному MSB5021 установить причину отмены нельзя.
 
-**Решение.** Проверь `Get-ExecutionPolicy -List`, происхождение и содержимое [verify.ps1](scripts/verify.ps1), [inspect-registrations.ps1](scripts/inspect-registrations.ps1) и [test-coverage.ps1](scripts/test-coverage.ps1). Для проверенных файлов используй разрешённый запуск в отдельном процессе без изменения политики компьютера. При отмене сборки сравни с `dotnet build SpaceBattle.sln --no-restore -m:1`. Дополнительно в локальном процессе можно задать `$env:BuildInParallel='false'` и `$env:UseSharedCompilation='false'`.
+**Решение.** Проверь `Get-ExecutionPolicy -List`, происхождение и содержимое [verify.ps1](scripts/verify.ps1), [inspect-registrations.ps1](scripts/inspect-registrations.ps1) и [test-coverage.ps1](scripts/test-coverage.ps1). Для проверенных файлов используй разрешённый запуск в отдельном процессе без изменения политики компьютера. При отмене сборки сравни с `dotnet build SpaceBattle.sln --no-restore -m:1`. Для полного прогона с одним узлом MSBuild используй `pwsh -NoProfile -File ./scripts/verify.ps1 -Serial`. Дополнительно в локальном процессе можно задать `$env:BuildInParallel='false'` и `$env:UseSharedCompilation='false'`.
 
 **Проверка.** Убедись, что [полная проверка](docs/verification.md#полная-проверка) дошла до xUnit, записала новый отчёт Coverlet, вывела обе метрики и завершилась с кодом 0. После локального восстановления пакетов в том же каталоге сборки допустим параметр `-NoRestore`. При повторе MSB5021 в ограниченном процессе даже успешная сборка с `-m:1` не гарантирует запуск xUnit из скрипта. В R5.7 тот же `verify.ps1 -NoRestore` в обычном локальном процессе с `BuildInParallel=false` и `UseSharedCompilation=false` завершился с кодом 0. В R6.3 при отмене с нулём ошибок и предупреждений также сравни запуск с теми же параметрами в обычном локальном процессе. Сверяй код выхода, поскольку отсутствие ошибок компилятора не подтверждает запуск тестов.
 
@@ -256,6 +264,22 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 **Проверка.** [RatingTests](SpaceBattle.Tests/Integration/RatingTests.cs) · `ReentrantLoginCannotBeOverwrittenByAnOlderRatingSnapshot`. После отказа у всех троих прежняя лига, после повтора победитель повышен один раз и все строки сохранены.
 
 ## Сборка и обмен R5
+
+### G44. Остановка неактивного повтора обрывает игровой канал
+
+**Причина.** Если повтор ещё не запущен или уже остановлен, `Stop` не находит команду. Необработанное исключение после выдачи квитанции останавливало весь бой.
+
+**Решение.** В бою [StopCommand](SpaceBattle.Lib/Command/StopCommand.cs) сообщает об отказе игрового правила. Агент получает `rejected` с причиной `ruleRejected` и своей квитанцией. Приказ второго участника выполняется в том же тике.
+
+**Проверка.** [GameChannelTests](SpaceBattle.Tests/Integration/GameChannelTests.cs) · `InactiveStopRejectsOnlyItsOrderAndKeepsBothAgentsConnected`. Оба агента получают следующий запрос после последовательности `Stop`, `Start`, `Stop`, `Stop` в синхронном режиме и с Round Robin.
+
+### G45. Прямой тик закрывает шаг с квитанцией без исхода
+
+**Причина.** Прямой `Advance` мог сменить номер до выдачи принятых ответов. По глубине очереди такой шаг распознать нельзя, поскольку `Skip` и `Stop` не занимают места команды. После ручной выдачи набора резерв приказа сохранялся и учитывался повторно.
+
+**Решение.** [BattleTick](SpaceBattle.Lib/Composition/BattleTick.cs) различает отсутствие ответов и резерв в ноль команд. Первый принятый ответ блокирует оба прямых входа до `TakeReady`. [Приёмник](SpaceBattle.Lib/Endpoint/StepReceiver.cs) при выдаче набора освобождает резерв. Во время локального тика новый ответ не принимается.
+
+**Проверка.** [StepExecutionTests](SpaceBattle.Tests/Integration/StepExecutionTests.cs) · `DirectTicksCannotConsumeAnUnclaimedReply` проверяет сохранность квитанции и единственный исход. `NestedNetworkEntryCannotAttachItsReceiptsToALocalTick` проверяет вложенный вызов. `ManuallyClaimedOrderUsesItsSingleQueueSlotOnlyOnce` проверяет ручную выдачу при лимите в одну команду.
 
 ### G23. Команда dotnet test завершается успешно без запуска xUnit
 
@@ -371,6 +395,7 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 
 **Проверка.** [AdmissionTests](SpaceBattle.Tests/Integration/AdmissionTests.cs) · `FullCommandQueueProtectsAnAcceptedMoveAndRecoversAfterPublication`. Лишний сигнал отклоняется, новый приказ получает `busy`, первый сохраняет квитанцию. После публикации сигнал и новый приказ проходят.
 
+
 ### G43. Быстрый агент пропускает срок после нескольких busy
 
 **Причина.** При одном месте на входе хоста повторные попытки могут занять остаток окна. Проверка только намеренно замедленных участников ошибочно требует успешной квитанции от каждого другого агента. Если после получения следующего состояния продолжить попытки до явного `closed`, клиент может пропустить ещё один шаг.
@@ -378,6 +403,7 @@ Ioc.Resolve<App.ICommand>("IoC.Register", "Battle.CellSize", factory).Execute();
 **Решение.** В [измерениях S4](SpaceBattle.Tests/Integration/ChannelMeasurements.Scheduled.cs) дочитать ответ и публикацию независимо от порядка их доставки. После `busy` прекратить попытки нового ответа, когда уже опубликован следующий шаг. И при таком отказе, и при `closed` проверить отсутствие квитанции и ровно один исход `timedOut`. Сверить принятые ответы с конечными исходами отдельно.
 
 **Проверка.** [Сценарий tight](docs/guides/scheduling.md#измерения-s4-r66) · `ScheduledLoad`. Запустить с `-Profiles tight`. Частота отказов зависит от машины. При любом числе отказов каждый принятый ответ должен иметь один исход.
+
 
 ## Как обновлять
 

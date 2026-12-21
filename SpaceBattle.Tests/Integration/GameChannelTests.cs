@@ -165,6 +165,49 @@ public sealed class GameChannelTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InactiveStopRejectsOnlyItsOrderAndKeepsBothAgentsConnected(bool scheduled)
+    {
+        await using var host = await ServerHost.StartAsync(scheduled ? () => Scheduling.RegisterRoundRobin() : null);
+        var duel = new Duel(host);
+        using var a = new GameClient(duel.Game, duel.A.AccessToken);
+        using var b = new GameClient(duel.Game, duel.B.AccessToken);
+        await Task.WhenAll(a.Connect(host), b.Connect(host));
+        await a.State(0, duel.Ship);
+        await b.State(0, duel.Target);
+
+        // First stop without a start, then repeat a successful stop on a later step.
+        string[] actions = ["Stop", "Start", "Stop", "Stop"];
+        for (var step = 0; step < actions.Length; step++)
+        {
+            await a.Read("request", step);
+            await b.Read("request", step);
+            await a.Send(new { version = 1, gameId = duel.Game, step, action = actions[step],
+                objectId = duel.Ship, parameters = new { action = "Move" } });
+            var receipt = (await a.Read("receipt", step)).GetProperty("receipt");
+            await b.Order(step, "Move", duel.Target);
+            await b.Read("receipt", step);
+            var own = await a.State(step + 1, duel.Ship);
+            var peer = await b.State(step + 1, duel.Target);
+            var outcome = Assert.Single(own.GetProperty("outcomes").EnumerateArray());
+            Assert.Equal(receipt.GetRawText(), outcome.GetProperty("receipt").GetRawText());
+            if (step is 0 or 3)
+            {
+                Assert.Equal("rejected", outcome.GetProperty("effect").GetString());
+                Assert.Equal("ruleRejected", outcome.GetProperty("reason").GetString());
+            }
+            else Assert.Equal("executed", outcome.GetProperty("effect").GetString());
+            Assert.Equal("executed", Assert.Single(peer.GetProperty("outcomes").EnumerateArray())
+                .GetProperty("effect").GetString());
+            var target = peer.GetProperty("battle").GetProperty("objects").GetProperty(duel.Target.ToString());
+            Assert.Equal(7 - step, target.GetProperty("position")[0].GetInt32());
+        }
+        await a.Read("request", actions.Length);
+        await b.Read("request", actions.Length);
+    }
+
     [Fact]
     public async Task UpgradeHidesForeignAndMissingAssignmentsAndRejectsAmbiguousRoles()
     {

@@ -26,7 +26,11 @@ public class StopCommand : ICommand
     {
         var injectableKey = $"repeatable{_cmdType}";
         if (!_gameObject.TryGetValue(injectableKey, out var injectableObj))
-            throw new InvalidOperationException($"Операция {_cmdType} не была начата");
+        {
+            var message = $"Операция {_cmdType} не была начата";
+            if (_journal is null) throw new InvalidOperationException(message);
+            throw new OrderRejectedException(message);
+        }
 
         var injectable = (ICommandInjectable)injectableObj;
         if (_journal is { Active: true })
