@@ -8,7 +8,7 @@ public static class GameScopes
 
     public static object Create(object parent) => Ioc.Resolve<object>("IoC.Scope.Create", parent);
 
-    internal static object CreateCatalog()
+    public static object CreateCatalog()
     {
         var caller = Ioc.Resolve<object>("IoC.Scope.Current");
         var restore = Ioc.Resolve<App.ICommand>("IoC.Scope.Current.Set", caller);

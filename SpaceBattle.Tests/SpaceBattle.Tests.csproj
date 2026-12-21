@@ -21,7 +21,18 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SpaceBattle.Lib\SpaceBattle.Lib.csproj" />
+    <ProjectReference Include="..\SpaceBattle.Server\SpaceBattle.Server.csproj" />
+    <ProjectReference Include="..\SpaceBattle.Agent\SpaceBattle.Agent.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="AgentTarget" />
+    <ProjectReference Include="..\SpaceBattle.Observer\SpaceBattle.Observer.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="ObserverTarget" />
   </ItemGroup>
+
+  <!-- The integration tests launch the actual CLI, including with a custom ArtifactsPath. -->
+  <Target Name="LocatePlayerAgent" AfterTargets="Build">
+    <WriteLinesToFile File="$(TargetDir)agent-path.txt" Lines="@(AgentTarget->'%(FullPath)')" Overwrite="true" />
+    <WriteLinesToFile File="$(TargetDir)observer-path.txt" Lines="@(ObserverTarget->'%(FullPath)')" Overwrite="true" />
+  </Target>
 
   <ItemGroup>
     <Reference Include="core">

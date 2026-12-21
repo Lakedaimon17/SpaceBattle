@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../SpaceBattle.Lib/SpaceBattle.Lib.csproj" />
+    <Reference Include="core">
+      <HintPath>../Common/core.dll</HintPath>
+    </Reference>
+    <Using Include="App.Ioc" Alias="Ioc" />
+  </ItemGroup>
+</Project>

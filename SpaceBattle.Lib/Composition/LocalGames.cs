@@ -55,6 +55,13 @@ public sealed class LocalGames
     public TickResult Advance(Guid gameId, params LocalOrder[] orders) =>
         AdvancePrepared(gameId, () => orders);
 
+    public void Schedule(Guid gameId, ICommand action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        using var entered = Enter(gameId);
+        Ioc.Resolve<BattleTick>("Battle.Tick").Schedule(action);
+    }
+
     internal IDisposable Enter(Guid gameId) => GameScopes.Enter(_games[gameId]);
 
     internal TickResult AdvancePrepared(Guid gameId, Func<LocalOrder[]> prepare)

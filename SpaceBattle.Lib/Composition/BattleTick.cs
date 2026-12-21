@@ -2,10 +2,20 @@ using SpaceBattle.Lib.Command;
 
 namespace SpaceBattle.Lib;
 
-public sealed record LocalOrder(string Participant, string Action, Guid ObjectId, params object[] Parameters);
+public sealed record LocalOrder(string Participant, string Action, Guid ObjectId, params object[] Parameters)
+{
+    internal ReplyDecision? Receipt { get; init; }
+}
 public enum OrderStatus { Executed, Deferred, Rejected }
-internal sealed class OrderRejectedException(string message) : InvalidOperationException(message);
-public sealed record OrderOutcome(Guid ObjectId, string Participant, string Action, OrderStatus Status, Exception? Error);
+internal sealed class OrderRejectedException(string message, OrderFailure reason = OrderFailure.RuleRejected)
+    : InvalidOperationException(message)
+{
+    internal OrderFailure Reason { get; } = reason;
+}
+public sealed record OrderOutcome(Guid ObjectId, string Participant, string Action, OrderStatus Status, Exception? Error)
+{
+    internal ReplyDecision? Receipt { get; init; }
+}
 public enum BattleChangeKind { Order, Ready, Hit, Contacts }
 public readonly record struct BattleChange(BattleChangeKind Kind, Guid? ObjectId = null,
     string? Action = null, string? Participant = null, Guid? OtherId = null)
@@ -22,16 +32,19 @@ public sealed class TickResult
     public CollisionReport? Collisions { get; }
     public string? Winner => Outcome.Winner;
     public IReadOnlyList<OrderOutcome> Orders { get; }
+    public IReadOnlyList<(Guid Projectile, Guid Target)> Hits { get; }
     public IReadOnlyList<Exception> Rejections => Orders.Select(o => o.Error).OfType<Exception>().ToArray();
     public IReadOnlyDictionary<Guid, Vector> Positions => _positions.ToDictionary(pair => pair.Key,
         pair => new Vector(pair.Value.Coordinates)).AsReadOnly();
 
-    internal TickResult(long number, BattleOutcome outcome, List<OrderOutcome> outcomes, CollisionReport? collisions = null)
+    internal TickResult(long number, BattleOutcome outcome, List<OrderOutcome> outcomes,
+        List<(Guid Projectile, Guid Target)> hits, CollisionReport? collisions = null)
     {
         Collisions = collisions;
         Number = number;
         Outcome = outcome;
         Orders = outcomes.AsReadOnly();
+        Hits = hits.AsReadOnly();
         _positions = PositionSnapshot.Capture();
     }
 }
@@ -39,6 +52,7 @@ public sealed class TickResult
 internal sealed class BattleTick
 {
     private readonly Queue<LocalOrder> _pending = new();
+    private readonly List<ICommand> _events = [];
     private readonly HashSet<object> _moved = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, ICommand> _continuedMoves = new(ReferenceEqualityComparer.Instance);
     private ContactFrame? _frame;
@@ -47,6 +61,8 @@ internal sealed class BattleTick
     private BattleChange? _readyChange;
     private readonly Dictionary<object, Guid> _readyIds = new(ReferenceEqualityComparer.Instance);
     private bool _hitReported;
+    private List<(Guid Projectile, Guid Target)> _hits = [];
+    internal Action<TickResult> Publishing { get; set; } = _ => { };
     private BattleOutcome _outcome;
     public TickResult Published { get; private set; } = null!;
     internal ActionJournal Journal { get; }
@@ -67,7 +83,13 @@ internal sealed class BattleTick
         var participants = Ioc.Resolve<IReadOnlyDictionary<string, string>>("Battle.Participants");
         var roster = new Dictionary<string, string>(participants, StringComparer.Ordinal).AsReadOnly();
         LocalGameComposition.Register("Battle.Roster", _ => roster);
-        Published = new TickResult(0, BattleOutcome.InProgress, []);
+        Publish(new TickResult(0, BattleOutcome.InProgress, [], []));
+    }
+
+    private void Publish(TickResult next)
+    {
+        Publishing(next);
+        Published = next;
     }
 
     internal void ObjectAppearing(Guid id, IDictionary<string, object> item)
@@ -138,6 +160,12 @@ internal sealed class BattleTick
         if (_executing) throw new InvalidOperationException("Tick already in progress.");
     }
 
+    internal void Schedule(ICommand action)
+    {
+        CheckActive();
+        _events.Add(action);
+    }
+
     internal void ExecuteImmediate(LocalOrder order)
     {
         CheckActive();
@@ -158,6 +186,7 @@ internal sealed class BattleTick
         var incoming = orders.ToArray();
         var previous = Published;
         Time = previous.Number + 1;
+        _hits = [];
         _executing = true;
         try
         {
@@ -169,7 +198,7 @@ internal sealed class BattleTick
             var initial = Ioc.Resolve<Dictionary<Guid, Vector>>("Collision.Snapshot");
             var outcomes = new List<OrderOutcome>();
             var batch = _pending.Concat(incoming).ToArray();
-            _frame = new ContactFrame(initial, batch.Length + BeforeRepeats.Count + ready + AfterRepeats.Count);
+            _frame = new ContactFrame(initial, batch.Length + _events.Count + BeforeRepeats.Count + ready + AfterRepeats.Count);
             _pending.Clear();
             foreach (var order in batch)
             {
@@ -187,7 +216,11 @@ internal sealed class BattleTick
             }
 
             if (!_outcome.IsFinished)
+            {
+                RunScheduled(_events);
                 RunScheduled(BeforeRepeats);
+            }
+            _events.Clear();
 
             for (var i = 0; i < ready && !_outcome.IsFinished; i++)
             {
@@ -214,7 +247,7 @@ internal sealed class BattleTick
                     if (outcomes[i].Status == OrderStatus.Deferred)
                         outcomes[i] = outcomes[i] with { Status = OrderStatus.Rejected, Error = FinishedError() };
             }
-            Published = new TickResult(Time, _outcome, outcomes, _frame.Report);
+            Publish(new TickResult(Time, _outcome, outcomes, _hits, _frame.Report));
             return Published;
         }
         catch { Stopped = true; throw; }
@@ -239,13 +272,18 @@ internal sealed class BattleTick
     private OrderOutcome ExecuteOrder(LocalOrder order, Dictionary<Guid, IDictionary<string, object>> registry)
     {
         OrderOutcome Report(OrderStatus status, Exception? error = null) =>
-            new(order.ObjectId, order.Participant, order.Action, status, error);
+            new(order.ObjectId, order.Participant, order.Action, status, error) { Receipt = order.Receipt };
 
         if (_outcome.IsFinished)
             return Report(OrderStatus.Rejected, FinishedError());
 
         ICommand command;
-        try { command = LocalGames.Build(order); }
+        try
+        {
+            // Recheck all addressed objects when a received order actually reaches its turn.
+            if (order.Receipt != null) LocalGameComposition.CheckOrder(order);
+            command = LocalGames.Build(order);
+        }
         catch (Exception error) { return Report(OrderStatus.Rejected, error); }
 
         var target = IsMovement(order.Action) ? registry[order.ObjectId] : null;
@@ -266,6 +304,7 @@ internal sealed class BattleTick
 
     internal bool CommitContacts(List<(Guid Projectile, Guid Target)> hits, List<FrameContact> reactions)
     {
+        _hits.AddRange(hits);
         _hitReported = true;
         CheckOutcome(hits.Count == 1 && reactions.Count == 0
             ? new BattleChange(BattleChangeKind.Hit, hits[0].Projectile, "Hit", OtherId: hits[0].Target)

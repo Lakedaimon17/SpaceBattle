@@ -5,11 +5,14 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 try {
-    $findings = @(& "$PSScriptRoot/inspect-registrations.ps1")
-    foreach ($item in $findings) {
-        Write-Host ('[{0}] SpaceBattle.Lib/{1}:{2}  {3}' -f $item.Level, $item.File, $item.Line, $item.Message)
+    $registrationErrors = 0
+    foreach ($project in 'SpaceBattle.Lib', 'SpaceBattle.Server') {
+        $findings = @(& "$PSScriptRoot/inspect-registrations.ps1" -SourceRoot (Join-Path $root $project))
+        foreach ($item in $findings) {
+            Write-Host ('[{0}] {1}/{2}:{3}  {4}' -f $item.Level, $project, $item.File, $item.Line, $item.Message)
+        }
+        $registrationErrors += @($findings | Where-Object Level -eq 'Error').Count
     }
-    $registrationErrors = @($findings | Where-Object Level -eq 'Error').Count
 
     if (!$NoRestore) {
         dotnet restore SpaceBattle.sln
