@@ -10,7 +10,8 @@ internal static class FuelBalance
     internal static int Remaining(int available, int cost)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(cost);
-        if (available < cost) throw new OrderRejectedException("Insufficient fuel for this step.");
+        if (available < cost) throw new OrderRejectedException("Insufficient fuel for this step.",
+            OrderFailure.InsufficientFuel);
         return available - cost;
     }
 }

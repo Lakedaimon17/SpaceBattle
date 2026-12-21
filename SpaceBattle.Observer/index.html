@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Наблюдение за боем · SpaceBattle</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--muted:#a1b1c8;--edge:#293a50;--aqua:#78e6d3;--gold:#ffbf78}
+body{margin:0;background:#09121f;color:#f0f5ff;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1120px,92%);margin:5vh auto}
+header,section,.row,.reading{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{padding-bottom:18px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+b{font-weight:650} header b{letter-spacing:.08em} header b:before{content:'✧';font-size:23px;margin-right:10px;color:var(--aqua)}
+#status{color:var(--aqua);font-size:14px}#status:before{content:'●';margin-right:8px;font-size:10px}
+section{margin:32px 0;flex-wrap:wrap}
+h1{font-size:clamp(25px,4vw,36px);line-height:1.2;margin:0 0 8px;letter-spacing:-.03em}
+section>div{min-width:0}#winner{display:block;color:var(--aqua);margin-bottom:4px}#winner:empty{display:none}
+h2{font-size:16px;margin:0;font-weight:600}
+code,small,.reading{font:14px/1.5 ui-monospace,Consolas,monospace;color:var(--muted);overflow-wrap:anywhere}
+.reading{gap:26px;font-family:inherit}.reading strong{display:block;color:white;font:30px/1.3 Consolas,monospace}
+#hits{color:var(--gold)}
+.layout{display:grid;grid-template-columns: minmax(0,2fr) minmax(275px,1fr);gap:20px}
+.map,aside{border:1px solid var(--edge);border-radius:16px;background:#101d2d;overflow:hidden}
+.map{position:relative;background:radial-gradient(ellipse at center,#152c43,transparent),#0b1727}
+svg{display:block;width:100%;height:100%;min-height:320px}
+aside{padding:20px} aside h2+div{margin:12px 0 20px}
+.row{border-top:1px solid var(--edge);padding:12px 0 8px;flex-wrap:wrap}
+.row code{color:var(--aqua)}.row small{width:100%;font-size:12px;margin-top:-10px}
+#events{color:var(--gold);overflow-wrap:anywhere;font-size:14px}
+#note{color:var(--muted);font-size:14px}
+@media(max-width:800px){.layout{grid-template-columns:1fr}section{margin:20px 0}main{margin:20px auto}}
+</style>
+<main>
+<header><b>SPACEBATTLE</b><span id="status" role="status">Подключение…</span></header>
+<section>
+<div><h1 id="result">Наблюдение за боем</h1><code id="winner"></code><code id="game"></code></div>
+<div class="reading"><div>Тик<strong id="tick">—</strong></div><div>Попадания<strong id="hits">0</strong></div></div>
+</section>
+<div class="layout">
+<div class="map">
+<svg viewBox="0 0 640 400" role="img" aria-label="Объекты на плоскости XY">
+<defs><pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse" y="8">
+<path d="M32 0H0V32" fill="none" stroke="#30455b" stroke-width="1"/></pattern></defs>
+<rect width="640" height="400" fill="url(#grid)"/>
+<path d="M0 200H640M320 0V400" stroke="#40566c" stroke-dasharray="4 6"/>
+<g id="markers"></g></svg>
+</div>
+<aside><h2>Объекты</h2><div id="objects"></div><h2>Последние попадания</h2><div id="events">Пока нет</div></aside>
+</div>
+<p id="note">Только просмотр. Счётчик учитывает попадания в полученных кадрах.</p>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const shortId = id => id.slice(0, 8).replace(/^0000/, '');
+let seen = null, hits = 0, finished = false, retries = 0;
+const log = [];
+function draw(objects) {
+    const markers = byId('markers'), list = byId('objects');
+    markers.replaceChildren();
+    list.replaceChildren();
+    const entries = Object.entries(objects);
+    const xs = [0], ys = [0];
+    for (const [, item] of entries) {
+        xs.push(item.position[0] ?? 0);
+        ys.push(item.position[1] ?? 0);
+    }
+    const left = Math.min(...xs), right = Math.max(...xs);
+    const bottom = Math.min(...ys), top = Math.max(...ys);
+    const scale = Math.min(64, 512 / (right - left || 1), 288 / (top - bottom || 1));
+    for (const [id, item] of entries) {
+        const [x = 0, y = 0] = item.position;
+        const ship = item.type === 'Ship', shot = item.type === 'Projectile';
+        const label = (ship ? 'Корабль' : shot ? 'Снаряд' : item.type) + ' · ' + shortId(id);
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.append(label);
+        for (const [tag, value] of [['code', '(' + item.position.join(', ') + ')'], ['small', id]]) {
+            const field = document.createElement(tag);
+            field.textContent = value;
+            row.append(field);
+        }
+        list.append(row);
+        const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
+        const group = svg('g'), icon = svg('path'), text = svg('text');
+        const px = 320 + (x - (left + right) / 2) * scale;
+        const py = 200 - (y - (bottom + top) / 2) * scale;
+        group.setAttribute('transform', 'translate(' + px + ' ' + py + ')');
+        group.setAttribute('fill', shot ? '#ffbf78' : '#78e6d3');
+        icon.setAttribute('d', ship ? 'M0 -16L14 12L0 6L-14 12Z' : 'M0 -7L7 0L0 7L-7 0Z');
+        text.setAttribute('text-anchor', 'middle');
+        text.setAttribute('y', shot ? -20 : 36);
+        text.setAttribute('font-family', 'monospace');
+        text.textContent = shortId(id);
+        group.append(icon, text);
+        markers.append(group);
+    }
+}
+function show(frame) {
+    const tick = BigInt(frame.number);
+    if (seen !== null && tick <= seen) return;
+    if (seen !== null && tick > seen + 1n)
+        byId('note').textContent = 'Часть тиков пропущена. Показан полный снимок и только увиденные попадания.';
+    seen = tick;
+    hits += frame.hits.length;
+    for (const hit of frame.hits) {
+        log.unshift('Тик ' + tick + ' · ' + shortId(hit.projectile) + ' → ' + shortId(hit.target));
+        if (log.length > 6) log.pop();
+    }
+    if (log.length) byId('events').textContent = log.join(' / ');
+    byId('tick').textContent = tick;
+    byId('game').textContent = 'Бой · ' + frame.gameId;
+    byId('hits').textContent = hits;
+    draw(frame.objects);
+    finished = frame.outcome.isFinished;
+    byId('status').textContent = finished ? 'Бой завершён' : 'В эфире';
+    byId('result').textContent = !finished ? 'Ход боя' : frame.outcome.winner ? 'Победа' : 'Ничья';
+    byId('winner').textContent = frame.outcome.winner ? 'Победитель · ' + frame.outcome.winner : '';
+}
+function connect() {
+    const url = new URL('stream', location.href);
+    url.protocol = 'ws:';
+    if (seen !== null) url.searchParams.set('lastSeen', seen);
+    const socket = new WebSocket(url);
+    socket.onmessage = event => {
+        retries = 0;
+        if (!finished) byId('status').textContent = 'В эфире';
+        show(JSON.parse(event.data, (key, value, context) =>
+            key === 'number' ? BigInt(context?.source ?? value) : value));
+    };
+    socket.onclose = () => {
+        if (finished) return;
+        if (++retries > 5) {
+            byId('status').textContent = 'Нет связи. Проверьте сеанс и обновите страницу.';
+            return;
+        }
+        byId('status').textContent = 'Восстановление связи…';
+        setTimeout(connect, 500 * retries);
+    };
+}
+connect();
+</script>
+</html>

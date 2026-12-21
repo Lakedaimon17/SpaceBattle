@@ -22,8 +22,9 @@ public sealed class LocalGames
 
     public void Create(Guid gameId, Action? configureGame = null)
     {
-        if (_games.ContainsKey(gameId))
-            throw new ArgumentException($"Game {gameId} is already active.", nameof(gameId));
+        lock (_games)
+            if (_games.ContainsKey(gameId))
+                throw new ArgumentException($"Game {gameId} is already active.", nameof(gameId));
 
         var scope = GameScopes.Create(_common);
         using var entered = GameScopes.Enter(scope);
@@ -33,7 +34,7 @@ public sealed class LocalGames
             configureGame?.Invoke();
             MacroSpecifications.Freeze();
             Ioc.Resolve<BattleTick>("Battle.Tick").Initialize();
-            _games.Add(gameId, scope);
+            lock (_games) _games.Add(gameId, scope);
         }
         catch
         {
@@ -44,7 +45,7 @@ public sealed class LocalGames
 
     public void Execute(Guid gameId, string participant, string action, Guid objectId, params object[] parameters)
     {
-        using var entered = GameScopes.Enter(_games[gameId]);
+        using var entered = Enter(gameId);
         Ioc.Resolve<BattleTick>("Battle.Tick").ExecuteImmediate(
             new LocalOrder(participant, action, objectId, parameters));
     }
@@ -55,14 +56,39 @@ public sealed class LocalGames
     public TickResult Advance(Guid gameId, params LocalOrder[] orders) =>
         AdvancePrepared(gameId, () => orders);
 
-    internal IDisposable Enter(Guid gameId) => GameScopes.Enter(_games[gameId]);
+    // Called at composition time in the addressed game's scope.
+    public static void LimitCommands(int capacity, Action<int> observe)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
+        ArgumentNullException.ThrowIfNull(observe);
+        Ioc.Resolve<BattleTick>("Battle.Tick").Limit(capacity, observe);
+    }
+
+    public void Schedule(Guid gameId, ICommand action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        using var entered = Enter(gameId);
+        Ioc.Resolve<BattleTick>("Battle.Tick").Schedule(action);
+    }
+
+    // The catalog protects addresses only. The owner serializes work inside a game.
+    internal IDisposable Enter(Guid gameId)
+    {
+        object scope;
+        lock (_games) scope = _games[gameId];
+        return GameScopes.Enter(scope);
+    }
 
     internal TickResult AdvancePrepared(Guid gameId, Func<LocalOrder[]> prepare)
     {
         using var entered = Enter(gameId);
-        var orders = prepare();
-        var result = Ioc.Resolve<BattleTick>("Battle.Tick").Advance(orders);
-        if (result.Outcome.IsFinished)
+        return AdvanceCurrent(gameId, prepare(), single: false)!;
+    }
+
+    internal TickResult? AdvanceCurrent(Guid gameId, LocalOrder[]? orders, bool single)
+    {
+        var result = Ioc.Resolve<BattleTick>("Battle.Tick").Advance(orders, single);
+        if (result is { Outcome.IsFinished: true })
         {
             var completed = Ioc.Resolve<Action<TickResult>>("Battle.Completed");
             Finish(gameId);
@@ -73,13 +99,15 @@ public sealed class LocalGames
 
     public TickResult State(Guid gameId)
     {
-        using var entered = GameScopes.Enter(_games[gameId]);
+        using var entered = Enter(gameId);
         return Ioc.Resolve<BattleTick>("Battle.Tick").Published;
     }
 
     public void Finish(Guid gameId)
     {
-        if (!_games.Remove(gameId, out var scope)) return;
+        object? scope;
+        lock (_games)
+            if (!_games.Remove(gameId, out scope)) return;
         using var entered = GameScopes.Enter(scope);
         CloseCurrentGame();
     }

@@ -4,8 +4,10 @@ param([Parameter(Mandatory)][string] $Report)
 $ErrorActionPreference = 'Stop'
 [xml] $document = Get-Content -Raw -LiteralPath $Report
 $coverage = $document.SelectSingleNode('/coverage')
-if (!$coverage -or !$coverage.SelectSingleNode("packages/package[@name='SpaceBattle.Lib']/classes/class")) {
-    throw 'В отчёте отсутствуют классы SpaceBattle.Lib.'
+foreach ($name in 'SpaceBattle.Lib', 'SpaceBattle.Server') {
+    if (!$coverage -or !$coverage.SelectSingleNode("packages/package[@name='$name']/classes/class/lines/line")) {
+        throw "В отчёте отсутствуют строки кода $name."
+    }
 }
 
 $complete = $true

@@ -9,9 +9,15 @@ public sealed class LocalParticipation
     private readonly ApplicationCatalog _applications = new();
     private readonly ResultCatalog _results;
 
+    private readonly Dictionary<Guid, StepProjection> _finals = [];
+
     public LocalGames Games { get; } = new(() =>
+    {
         LocalGameComposition.Register("Participation.Assignment", _ =>
-            throw new UnauthorizedAccessException("This game has no assignment.")));
+            throw new UnauthorizedAccessException("This game has no assignment."));
+        LocalGameComposition.Register("Step.Projection", args => StepProjection.Capture(
+            (BattleAssignment)args[0], (TickResult)args[1], (IReadOnlyList<StepAnswer>)args[2]));
+    });
 
     public LocalParticipation(Action? configure = null)
     {
@@ -152,9 +158,13 @@ public sealed class LocalParticipation
         {
             LocalGameComposition.Register("Participation.Assignment", _ =>
                 _applications.PublishedAssignment(assignment.Id));
+            var publisher = new StepPublisher(assignment);
+            LocalGameComposition.Register("Step.Publisher", _ => publisher);
+            Ioc.Resolve<BattleTick>("Battle.Tick").Publishing = publisher.Publish;
             LocalGameComposition.Register("Battle.Completed", _ => (Action<TickResult>)(tick =>
             {
                 _results.Capture(assignment, tick);
+                lock (_finals) _finals.Add(assignment.GameId, publisher.Current);
                 RetryResult(assignment.GameId);
             }));
             RegisterSteps(assignment, clock);
@@ -195,6 +205,59 @@ public sealed class LocalParticipation
         return Ioc.Resolve<StepReceiver>("Step.Receiver", window);
     }
 
+    public ObserverFrame? AdvanceStep(StepReceiver step) => AdvanceStep(step, single: false);
+
+    // Called by the owner after readiness. A null result on a claimed step means more work.
+    public ObserverFrame? AdvanceStepCommand(StepReceiver step) => AdvanceStep(step, single: true);
+
+    private ObserverFrame? AdvanceStep(StepReceiver step, bool single)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        var state = step.Poll();
+        if (state != StepState.Ready && !(single && state == StepState.Claimed)) return null;
+        using var entered = Games.Enter(step.GameId);
+        var assignment = Ioc.Resolve<BattleAssignment>("Participation.Assignment");
+        var tick = Ioc.Resolve<BattleTick>("Battle.Tick");
+        if (!step.BelongsTo(tick))
+            throw new UnauthorizedAccessException("This step belongs to another battle.");
+
+        var publisher = Ioc.Resolve<StepPublisher>("Step.Publisher");
+        LocalOrder[]? incoming = null;
+        if (state == StepState.Ready)
+        {
+            // A nested call from a local tick must not take its batch or replace its projection.
+            tick.CheckActive();
+            var batch = step.TakeReady()!;
+            var orders = new List<LocalOrder>();
+            foreach (var answer in batch)
+                if (answer.Order is { } order)
+                    orders.Add(PrepareOrder(assignment, order, answer.Receipt));
+            incoming = orders.ToArray();
+            publisher.Begin(step, batch);
+        }
+        else if (publisher.Pending != step) return null;
+
+        return Games.AdvanceCurrent(step.GameId, incoming, single) is null ? null : publisher.Current.Observer;
+    }
+
+    private StepProjection ReadProjection(Guid gameId)
+    {
+        lock (_finals)
+            if (_finals.TryGetValue(gameId, out var final)) return final;
+        using var entered = Games.Enter(gameId);
+        Ioc.Resolve<BattleAssignment>("Participation.Assignment");
+        return Ioc.Resolve<StepPublisher>("Step.Publisher").Current;
+    }
+
+    public ObserverFrame Observe(Guid gameId) => ReadProjection(gameId).Observer;
+
+    public AgentFrame GetAgentState(PlayerContext context, Guid gameId)
+    {
+        var player = RequirePlayer(context);
+        return ReadProjection(gameId).Agents.TryGetValue(player, out var frame)
+            ? frame : throw new UnauthorizedAccessException("Only participants can read their battle state.");
+    }
+
     public TickResult Advance(Guid gameId, params PlayerOrder[] orders) =>
         Games.AdvancePrepared(gameId, () =>
         {
@@ -202,15 +265,16 @@ public sealed class LocalParticipation
             return orders.Select(order => PrepareOrder(assignment, order)).ToArray();
         });
 
-    private LocalOrder PrepareOrder(BattleAssignment assignment, PlayerOrder order)
+    private LocalOrder PrepareOrder(BattleAssignment assignment, PlayerOrder order, ReplyDecision? receipt = null)
     {
         ArgumentNullException.ThrowIfNull(order);
         var player = RequirePlayer(order.Context);
         if (!assignment.Fleets.Any(fleet => fleet.PlayerId == player))
             throw new UnauthorizedAccessException("Only assigned players can issue orders.");
 
-        var local = new LocalOrder(player, order.Action, order.ObjectId, order.Parameters.ToArray());
-        LocalGameComposition.CheckOrder(local);
+        var local = new LocalOrder(player, order.Action, order.ObjectId, order.Parameters.ToArray()) { Receipt = receipt };
+        // Local batches remain all-or-nothing. A received order can fail independently during the tick.
+        if (receipt == null) LocalGameComposition.CheckOrder(local);
         return local;
     }
 

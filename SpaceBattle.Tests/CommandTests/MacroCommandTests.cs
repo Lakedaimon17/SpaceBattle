@@ -52,7 +52,7 @@ namespace SpaceBattle.Tests
         [Fact]
         public void Constructor_Throws_WhenCommandsIsNull()
         {
-            Assert.Throws<ArgumentException>(() => new MacroCommand(null));
+            Assert.Throws<ArgumentException>(() => new MacroCommand(null!));
         }
 
         [Fact]

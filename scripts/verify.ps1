@@ -1,25 +1,30 @@
 #requires -Version 7.0
-param([switch] $NoRestore)
+param([switch] $NoRestore, [switch] $Serial)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 try {
-    $findings = @(& "$PSScriptRoot/inspect-registrations.ps1")
-    foreach ($item in $findings) {
-        Write-Host ('[{0}] SpaceBattle.Lib/{1}:{2}  {3}' -f $item.Level, $item.File, $item.Line, $item.Message)
+    $registrationErrors = 0
+    foreach ($project in 'SpaceBattle.Lib', 'SpaceBattle.Server') {
+        $findings = @(& "$PSScriptRoot/inspect-registrations.ps1" -SourceRoot (Join-Path $root $project))
+        foreach ($item in $findings) {
+            Write-Host ('[{0}] {1}/{2}:{3}  {4}' -f $item.Level, $project, $item.File, $item.Line, $item.Message)
+        }
+        $registrationErrors += @($findings | Where-Object Level -eq 'Error').Count
     }
-    $registrationErrors = @($findings | Where-Object Level -eq 'Error').Count
 
+    $msbuildArgs = @()
+    if ($Serial) { $msbuildArgs += '-m:1' }
     if (!$NoRestore) {
-        dotnet restore SpaceBattle.sln
+        dotnet restore SpaceBattle.sln @msbuildArgs
         if ($LASTEXITCODE -ne 0) { throw 'Не удалось восстановить пакеты решения.' }
     }
-    dotnet build SpaceBattle.sln --no-restore
+    dotnet build SpaceBattle.sln --no-restore @msbuildArgs
     if ($LASTEXITCODE -ne 0) { throw 'Сборка завершилась ошибкой.' }
 
     $run = Join-Path 'artifacts/verification' ([guid]::NewGuid().ToString('N'))
-    dotnet test SpaceBattle.sln --no-build --settings tests.runsettings --results-directory $run
+    dotnet test SpaceBattle.sln --no-build --settings tests.runsettings --results-directory $run @msbuildArgs
     $testExit = $LASTEXITCODE
     Write-Host "Результаты прогона: $run"
     $reports = @(Get-ChildItem -LiteralPath $run -Recurse -Filter 'coverage.cobertura.xml' -File)

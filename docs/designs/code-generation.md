@@ -20,7 +20,7 @@
 
 ### Регистрация в области игры
 
-[Точка композиции](../../SpaceBattle.Lib/Composition/LocalGameComposition.cs) создаёт генератор. [Встроенный модуль](../../SpaceBattle.Lib/Command/AdapterRegistration.cs) подключает движение и вращение. Внутри `LocalGames.Create` для добавления способности достаточно вызвать регистратор. Типы из примера объявлены в [тестовом модуле](../../SpaceBattle.Tests/Integration/CodeGenerationTests.cs).
+[Точка композиции](../../SpaceBattle.Lib/Composition/LocalGameComposition.cs) создаёт генератор. [Встроенный модуль](../../SpaceBattle.Lib/Command/AdapterRegistration.cs) подключает движение и вращение. Внутри `LocalGames.Create` для добавления способности достаточно вызвать регистратор. Типы для этого вызова объявлены в [тестовом модуле](../../SpaceBattle.Tests/Integration/CodeGenerationTests.cs).
 
 ```csharp
 var generator = Ioc.Resolve<CommandGenerator>("CodeGeneration");
