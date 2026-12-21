@@ -59,6 +59,8 @@ public sealed class BattleResultTests : ScopedTest
         Assert.Equal(new PlayerStatistics(1, 0, 0), service.GetStatistics(a));
         Assert.Equal(new PlayerStatistics(0, 1, 0), service.GetStatistics(b));
         Assert.Equal(1, service.GetStatistics(b).Played);
+        Assert.Equal(new[] { new RatingEntry(a.PlayerId, 1020), new(c.PlayerId, 1000), new(b.PlayerId, 980) },
+            service.GetRatingTable(c));
         foreach (var player in new[] { a, b, c }) Apply(service, player, Duel);
         var proposal = Assert.IsType<MatchProposal>(service.Match());
         Assert.Equal(new[] { a.PlayerId, c.PlayerId }, proposal.Applications.Select(item => item.PlayerId));

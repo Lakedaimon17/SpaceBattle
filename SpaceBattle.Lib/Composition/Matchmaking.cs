@@ -2,11 +2,11 @@ namespace SpaceBattle.Lib;
 
 public static class Matchmaking
 {
-    internal static void RegisterDefaults(Func<MatchHistory> history)
+    internal static void RegisterDefaults(Func<MatchHistory> history, Func<string, MatchProposal, bool> canDecline)
     {
         Register(new FewestMeetingsStrategy());
         RegisterHistory(history);
-        RegisterDeclinePolicy((_, _) => true);
+        RegisterDeclinePolicy(canDecline);
     }
 
     public static void Register(IMatchStrategy strategy)

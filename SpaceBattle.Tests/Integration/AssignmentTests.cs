@@ -176,7 +176,7 @@ public sealed class AssignmentTests : ScopedTest
     [Fact]
     public void ADeclinedProposalCannotLaunchOrTakeTheIdOfTheNextAssignment()
     {
-        var service = Create();
+        var service = Create(() => Matchmaking.RegisterDeclinePolicy((_, _) => true));
         var proposal = Confirm(service);
         var first = service.Login("p1", "pass");
         service.DeclineProposal(first, proposal.Id);

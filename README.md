@@ -204,7 +204,7 @@ if (proposal is not null)
 
 При отсутствии подходящего состава `Match()` возвращает `null`. Ведущий может повторить вызов после изменения очереди. Сервис выбирает наименьшую сумму прошлых встреч по всем парам. При равенстве преимущество у более ранних заявок.
 
-До назначения любой участник может вызвать `service.DeclineProposal(playerA, proposal.Id)` со своим контекстом. Заявки остаются активными. Тот же набор ID больше не предлагается. Чтобы снять заявку, вызовите `WithdrawApplication`. Чтобы прекратить подбор по всем своим заявкам, вызовите `StopParticipation`.
+До назначения участник с [правом отказа](#рейтинг-и-отказ-r48) может вызвать `service.DeclineProposal(playerA, proposal.Id)` со своим контекстом. Заявки остаются активными. Тот же набор ID больше не предлагается. Чтобы снять заявку, вызовите `WithdrawApplication`. Чтобы прекратить подбор по всем своим заявкам, вызовите `StopParticipation`.
 
 По умолчанию подбор учитывает каждую пару участников [завершённых и записанных боёв](#результаты-и-статистика-r47). Для своей истории можно заменить источник через `Matchmaking.RegisterHistory`. В примере одна пара встречалась дважды.
 
@@ -276,6 +276,126 @@ Console.WriteLine($"{result.Outcome.Status}, сыграно {stats.Played}, по
 Если запись статистики завершилась исключением, после устранения причины вызовите `service.RetryResult(battle.GameId)`. Ведущий использует сохранённый итог уже освобождённой игры. При повторной доставке `service.RecordResult(battle.GameId, final)` возвращает прежнюю запись без повторного начисления. История, статистика и ожидающие записи хранятся в памяти экземпляра `LocalParticipation`.
 
 [Контракт публикации](docs/designs/player-participation.md#итог-и-повтор-записи) · [Сценарии победы, ничьей и отказа записи](SpaceBattle.Tests/Integration/BattleResultTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~BattleResultTests`.
+
+## Рейтинг и отказ R4.8
+
+После регистрации у каждого игрока 1000 очков. В дуэли из примера R4.7 победитель получит 1020, проигравший — 980. Таблицу можно прочитать из любого контекста этого сервиса.
+
+```csharp
+foreach (var entry in service.GetRatingTable(playerA))
+    Console.WriteLine($"{entry.PlayerId} — {entry.Rating}");
+```
+
+Результат, статистика и рейтинг публикуются вместе. Повтор `RetryResult` после успешной записи сохраняет очки. Если у игрока 1000, а у соперника 500, игрок может подтвердить предложение или отказаться. При 501 очке у единственного соперника вызов `DeclineProposal` даст `UnauthorizedAccessException`, предложение останется открытым.
+
+Чтобы оставить штатный расчёт и разрешить свободный отказ, подключите только `Matchmaking.RegisterDeclinePolicy`. В следующем примере сервис дополнительно начисляет одно очко каждому участнику за сыгранный бой.
+
+```csharp
+var custom = new LocalParticipation(() =>
+{
+    Matchmaking.RegisterDeclinePolicy((_, _) => true);
+    Ratings.Register((id, _, previous) => checked(previous[id] + 1));
+});
+```
+
+[Правила рейтинга и отказа](docs/designs/player-participation.md#рейтинг-и-право-отказа-r48) · [Проверки](SpaceBattle.Tests/Integration/RatingTests.cs). Для отдельного прогона выполните `dotnet test SpaceBattle.sln --filter FullyQualifiedName~RatingTests`.
+
+## Замена системы рейтинга R4.8.1
+
+Выберите уровень замены при создании `LocalParticipation`. Сервис хранит собственное состояние до конца работы.
+
+| Что меняется | Что зарегистрировать |
+|---|---|
+| Только начисление очков | `Ratings.Register(rule)`. Сохраняются стандартный старт, таблица и проверка порога. |
+| Стартовое состояние, расчёт, порядок строк и право отказа | `Ratings.RegisterSystem(factory)`. Фабрика возвращает начальный [IRatingSystem](SpaceBattle.Lib/Participation/IRatingSystem.cs). |
+| Только разрешение на отказ | `Matchmaking.RegisterDeclinePolicy(policy)`. Явная политика имеет приоритет над выбранной системой. |
+
+Например, можно учитывать лиги вместо очков. Участник начинает в бронзовой лиге и после победы попадает в золотую. Право отказа возникает при встрече разных лиг.
+
+```csharp
+using System.Collections.Immutable;
+using SpaceBattle.Lib;
+
+var service = new LocalParticipation(() =>
+    Ratings.RegisterSystem(() => new Leagues(ImmutableDictionary<string, string>.Empty)));
+
+sealed record Leagues(ImmutableDictionary<string, string> Members) : IRatingSystem
+{
+    public IRatingSystem Enroll(string id) => Members.ContainsKey(id)
+        ? this : this with { Members = Members.Add(id, "Bronze") };
+
+    public IRatingSystem After(BattleResult result) => result.Outcome.Winner is string winner
+        ? this with { Members = Members.SetItem(winner, "Gold") } : this;
+
+    public IEnumerable<RatingEntry> Table() => Members
+        .Select(p => new RatingEntry(p.Key, p.Value == "Gold" ? 1 : 2) { Label = p.Value })
+        .OrderBy(row => row.Rating).ThenBy(row => row.PlayerId, StringComparer.Ordinal);
+
+    public bool CanDecline(string id, MatchProposal proposal) =>
+        proposal.Applications.Any(a => Members[a.PlayerId] != Members[id]);
+}
+```
+
+Чтение остаётся прежним через `service.GetRatingTable(playerA)`. Здесь `Rating` задаёт номер лиги, а `Label` — её название. Система сама определяет, нужна ли ей числовая формула. Возвращайте новые неизменяемые снимки из `Enroll` и `After`. При ошибке статистики или повторной доставке сервис сохраняет согласованность результата и таблицы.
+
+[Контракт замены](docs/designs/player-participation.md#замена-системы-рейтинга-r481) · [Интеграционные проверки двух систем](SpaceBattle.Tests/Integration/RatingTests.cs)
+
+## Сквозная приёмка участия R4.9
+
+Из каталога с `SpaceBattle.sln` запустите [три проверки](SpaceBattle.Tests/Integration/ParticipationAcceptanceTests.cs).
+
+```powershell
+dotnet test SpaceBattle.sln --filter FullyQualifiedName~ParticipationAcceptanceTests
+```
+
+В двух вариантах [сценария](docs/designs/player-participation.md#сквозная-приёмка-r49) игрок P подаёт заявки с версией V1, затем загружает V2. В назначениях P–Q и P–R остаётся V1. Один приказ движения с тем же ID корабля проходит в первом бою и отклоняется во втором до начала тика. Выход P из подбора отменяет третье предложение. Действующие игры продолжаются.
+
+P побеждает Q выстрелом. Повторная доставка сохраняет одну запись о победе. В тренировочном бою P поворачивает корабль, а движение R завершает бой ничьей. Для следующего подбора P подаёт новую заявку с V2.
+
+| Конфигурация | Итоговые очки P / Q / R | Следующая пара |
+|---|---|---|
+| Штатная | 1020 / 980 / 1000 | Q и R ещё не встречались |
+| Тестовая с приоритетом реванша | 1012 / 1001 / 1003 | Q и P встречались один раз |
+
+Третья проверка вызывает ошибку после движения и списания топлива. Позиция и запас восстанавливаются до вызова обработчика. Затем отложенный шаг `Start.Move` выполняется на том же корабле. Снимок соседнего боя не меняется.
+
+## Контрольная дуэль и кодек R5.1
+
+В текущей области IoC подключите [кодек v1](docs/designs/server-execution.md#ответ-агента-v1) и передайте ему собранное сообщение. Лимит задаётся вторым аргументом `RegisterJson`.
+
+```csharp
+var schema = new GameReplySchema();
+GameCodecs.RegisterJson(schema);
+var codec = Ioc.Resolve<IGameCodec>("Endpoint.Codec");
+var bytes = codec.Encode(new GameReply(Guid.NewGuid(), 0, "Skip"));
+var reply = codec.Decode(new System.Buffers.ReadOnlySequence<byte>(bytes));
+```
+
+Для проверки из корня решения выполните
+
+```powershell
+dotnet test SpaceBattle.sln -c Release --filter "FullyQualifiedName~ControlDuelTests|FullyQualifiedName~GameCodecTests"
+```
+
+[Дуэль](SpaceBattle.Tests/Integration/ControlDuelTests.cs) завершается попаданием на тике 5. [Тесты кодека](SpaceBattle.Tests/Integration/GameCodecTests.cs) проверяют ответы и подстановку через IoC без сетевого хоста.
+
+## Приём ответов R5.2
+
+Для назначенного боя `battle` ведущий задаёт длительность ожидания. В примере оба игрока уже вошли в `service`, а `pilot` управляет первой флотилией. Значение в одну секунду выбрано для примера.
+
+```csharp
+var step = service.OpenStep(battle.GameId, TimeSpan.FromSeconds(1));
+var move = new GameReply(step.GameId, step.Number, "Move", battle.Fleets[0].ShipId, new());
+var first = step.Receive(pilot, move);
+var second = step.Receive(rival, new GameReply(step.GameId, step.Number, "Skip"));
+var answers = step.TakeReady();
+```
+
+При своевременных ответах обе квитанции имеют статус `Accepted`. Набор содержит приказ и явный пропуск. Если игрок молчит, ведущий вызывает `step.Poll()` по сроку и забирает набор с автоматическим пропуском. Повторная выдача возвращает `null`. Тик остаётся прежним. [Контракт приёма](docs/designs/server-execution.md#приём-ответов-r52) · [Проверки с управляемым временем](SpaceBattle.Tests/Integration/StepReceiverTests.cs).
+
+```powershell
+dotnet test SpaceBattle.sln -c Release --filter "FullyQualifiedName~StepReceiverTests|FullyQualifiedName~GameCodecTests|FullyQualifiedName~ControlDuelTests|FullyQualifiedName~AssignedOrderTests"
+```
 
 ## Полная проверка
 

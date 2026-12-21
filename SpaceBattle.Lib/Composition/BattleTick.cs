@@ -131,7 +131,7 @@ internal sealed class BattleTick
 
     private static bool IsMovement(string action) => Ioc.Resolve<bool>("Battle.IsMovement", action);
 
-    private void CheckActive()
+    internal void CheckActive()
     {
         if (Stopped)
             throw new InvalidOperationException("The battle is stopped.");
