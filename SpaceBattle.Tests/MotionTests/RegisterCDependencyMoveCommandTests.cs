@@ -3,13 +3,8 @@ using SpaceBattle.Lib;
 
 namespace SpaceBattle.Tests
 {
-    public class RegisterIoCDependencyMoveCommandTests
+    public class RegisterIoCDependencyMoveCommandTests : ScopedTest
     {
-        public RegisterIoCDependencyMoveCommandTests()
-        {
-            new InitScopeBasedIoCImplementationCommand().Execute();
-        }
-
         [Fact]
         public void RegisterMoveCommandDependency_ShouldResolveMoveCommand()
         {
@@ -20,14 +15,14 @@ namespace SpaceBattle.Tests
 
             var rawGameObject = new Dictionary<string, object>();
 
-            SpaceBattle.Lib.Ioc.Resolve<SpaceBattle.Lib.ICommand>("IoC.Register", "Adapters.IMovingObject",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Adapters.IMovingObject",
                 (object[] args) => mockMovable.Object
             ).Execute();
 
             var registerCommand = new RegisterIoCDependencyMoveCommand();
             registerCommand.Execute();
 
-            var resolvedCommand = SpaceBattle.Lib.Ioc.Resolve<SpaceBattle.Lib.ICommand>("Commands.Move", rawGameObject);
+            var resolvedCommand = Ioc.Resolve<SpaceBattle.Lib.ICommand>("Commands.Move", rawGameObject);
 
             Assert.IsType<MoveCommand>(resolvedCommand);
 

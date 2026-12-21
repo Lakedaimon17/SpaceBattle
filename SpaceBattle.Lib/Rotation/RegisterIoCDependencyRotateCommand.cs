@@ -4,7 +4,7 @@
     {
         public void Execute()
         {
-            Ioc.Resolve<ICommand>("IoC.Register", "Commands.Rotate", (object[] args) =>
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Commands.Rotate", (object[] args) =>
                 {
                     var rotatingObject = args[0];
                     var rotatable = Ioc.Resolve<IRotatingObject>("Adapters.IRotatingObject", rotatingObject);

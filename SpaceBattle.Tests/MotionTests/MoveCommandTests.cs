@@ -1,17 +1,19 @@
-﻿using Moq;
+using Moq;
 using SpaceBattle.Lib;
 
 namespace SpaceBattle.Tests;
 
 public class MoveCommandTests
 {
-    [Fact]
-    public void Execute_MovesObjectCorrectly()
+    [Theory]
+    [InlineData(12, 5, -4, 1, 8, 6)]
+    [InlineData(2, 3, 1, -2, 3, 1)]
+    public void Execute_MovesObjectCorrectly(int x, int y, int dx, int dy, int expectedX, int expectedY)
     {
         // Arrange
         var mock = new Mock<IMovingObject>();
-        var initialPosition = new Vector(12, 5);
-        var velocity = new Vector(-4, 1);
+        var initialPosition = new Vector(x, y);
+        var velocity = new Vector(dx, dy);
         mock.Setup(m => m.Position).Returns(initialPosition);
         mock.Setup(m => m.Velocity).Returns(velocity);
         // Настройка для проверки присвоения новой позиции
@@ -25,7 +27,7 @@ public class MoveCommandTests
         command.Execute();
 
         // Assert
-        Assert.Equal(new Vector(8, 6), newPosition);
+        Assert.Equal(new Vector(expectedX, expectedY), newPosition);
         mock.VerifySet(m => m.Position = It.IsAny<Vector>(), Times.Once);
     }
 

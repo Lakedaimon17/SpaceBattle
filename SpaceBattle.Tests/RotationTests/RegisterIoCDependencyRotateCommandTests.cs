@@ -3,11 +3,10 @@ using SpaceBattle.Lib;
 
 namespace SpaceBattle.Tests;
 
-public class RegisterIoCDependencyRotateCommandTests
+public class RegisterIoCDependencyRotateCommandTests : ScopedTest
 {
     public RegisterIoCDependencyRotateCommandTests()
     {
-        new InitScopeBasedIoCImplementationCommand().Execute();
         Angle.Denominator = 8;
     }
 
@@ -21,7 +20,7 @@ public class RegisterIoCDependencyRotateCommandTests
 
         var rawGameObject = new Dictionary<string, object>();
 
-        Ioc.Resolve<ICommand>(
+        Ioc.Resolve<App.ICommand>(
             "IoC.Register",
             "Adapters.IRotatingObject",
             (object[] args) => mockRotatingObject.Object

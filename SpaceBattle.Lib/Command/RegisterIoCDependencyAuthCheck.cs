@@ -8,7 +8,7 @@ namespace SpaceBattle.Lib.Command
     {
         public void Execute()
         {
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.Check", (object[] args) =>
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.Check", (object[] args) =>
             {
                 var subjectId = (string)args[0];
                 var action = (string)args[1];

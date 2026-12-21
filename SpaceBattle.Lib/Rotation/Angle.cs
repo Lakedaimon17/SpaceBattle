@@ -1,21 +1,24 @@
-﻿namespace SpaceBattle.Lib;
+namespace SpaceBattle.Lib;
 
 public class Angle
 {
     public static int Denominator { get; set; }
 
+    public int GridSize { get; }
+
     public int Numerator { get; set; }
 
     public Angle(int numerator, int denominator)
     {
-        Denominator = denominator;
+        Denominator = denominator; // Compatibility with callers reading the last constructed grid.
+        GridSize = denominator;
 
-        Numerator = ((numerator % Denominator) + Denominator) % Denominator;
+        Numerator = ((numerator % GridSize) + GridSize) % GridSize;
     }
 
     public static Angle operator +(Angle a, Angle b)
     {
-        return new Angle(a.Numerator + b.Numerator, Denominator);
+        return new Angle(a.Numerator + b.Numerator, a.GridSize);
     }
 
     public override bool Equals(object? obj)
@@ -49,6 +52,6 @@ public class Angle
 
     public static implicit operator double(Angle angle)
     {
-        return (double)angle.Numerator / Denominator * 2 * Math.PI;
+        return (double)angle.Numerator / angle.GridSize * 2 * Math.PI;
     }
 }

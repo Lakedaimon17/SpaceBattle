@@ -4,38 +4,84 @@ namespace SpaceBattle.Lib.Command;
 
 public class StartCommand : ICommand
 {
-    private readonly IDictionary<string, object> _gameObject;
-    private readonly string _cmdType;
+    private readonly IDictionary<string, object> _target;
+    private readonly string _action;
     private readonly ICommandReceiver _receiver;
+    private readonly Func<bool> _ready;
+    private readonly Func<ICommand> _buildStep;
+    private readonly Action<ICommand> _withdraw;
+    private readonly ICommand _inactive;
+    private readonly Action<ICommand, bool> _recordRepeat;
+    private readonly Func<Action>? _captureRollback;
 
     public StartCommand(IDictionary<string, object> gameObject, string cmdType)
-    {
-        _gameObject = gameObject;
-        _cmdType = cmdType;
+        : this(gameObject, cmdType, Receiver(gameObject), () => true,
+            () => Ioc.Resolve<ICommand>($"Commands.{cmdType}", gameObject), _ => { }, new EmptyCommand(),
+            (_, _) => { }) { }
 
-        if (!_gameObject.TryGetValue("Receiver", out var receiverObj) ||
-            receiverObj is not ICommandReceiver receiver)
-        {
-            throw new InvalidOperationException("В игровом объекте отсутствует ICommandReceiver");
-        }
+    internal StartCommand(IDictionary<string, object> target, string action, ICommandReceiver receiver, Func<bool> ready,
+        Func<ICommand> buildStep, Action<ICommand> withdraw, ICommand inactive, Action<ICommand, bool> recordRepeat,
+        Func<Action>? captureRollback = null)
+    {
+        _target = target;
+        _action = action;
         _receiver = receiver;
+        _ready = ready;
+        _buildStep = buildStep;
+        _withdraw = withdraw;
+        _inactive = inactive;
+        _recordRepeat = recordRepeat;
+        _captureRollback = captureRollback;
     }
+
+    private static ICommandReceiver Receiver(IDictionary<string, object> target) =>
+        target.TryGetValue("Receiver", out var value) && value is ICommandReceiver receiver
+            ? receiver : throw new InvalidOperationException("Missing action receiver.");
 
     public void Execute()
     {
-        var cmd = Ioc.Resolve<ICommand>($"Commands.{_cmdType}", _gameObject);
-
-        var injectable = (ICommandInjectable)Ioc.Resolve<ICommand>("Commands.CommandInjectable");
-
-        var send = new SendCommand((ICommand)injectable, _receiver);
-
-        var macro = Ioc.Resolve<ICommand>($"Macro.{_cmdType}", cmd, send);
-
-        injectable.Inject(macro);
-
-        _gameObject[$"repeatable{_cmdType}"] = injectable;
-
-        var sendCommand = new SendCommand(macro, _receiver);
-        sendCommand.Execute();
+        var key = $"repeatable{_action}";
+        if (_target.ContainsKey(key)) return;
+        var step = _buildStep();
+        var shell = Ioc.Resolve<ICommand>("Commands.CommandInjectable");
+        var injectable = (ICommandInjectable)shell;
+        var send = Ioc.Resolve<ICommand>("Commands.Send", shell, _receiver);
+        bool IsCurrent() => _target.TryGetValue(key, out var current) && ReferenceEquals(current, shell);
+        void Cancel()
+        {
+            injectable.Inject(_inactive);
+            _withdraw(shell);
+            if (IsCurrent()) _target.Remove(key);
+        }
+        injectable.Inject(new Callback(() =>
+        {
+            if (!IsCurrent()) return;
+            Action? rollback = null;
+            try
+            {
+                var executed = _ready();
+                if (executed)
+                {
+                    rollback = _captureRollback?.Invoke();
+                    step.Execute();
+                }
+                if (IsCurrent()) send.Execute();
+                _recordRepeat(shell, executed);
+            }
+            catch
+            {
+                try { rollback?.Invoke(); }
+                finally { Cancel(); }
+                throw;
+            }
+        }));
+        _target.Add(key, shell);
+        try { send.Execute(); }
+        catch { Cancel(); throw; }
     }
+}
+
+internal sealed class Callback(Action action) : ICommand
+{
+    public void Execute() => action();
 }

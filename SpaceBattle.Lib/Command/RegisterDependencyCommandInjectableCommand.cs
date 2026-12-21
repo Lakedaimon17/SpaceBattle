@@ -4,7 +4,7 @@ public class RegisterDependencyCommandInjectableCommand : ICommand
 {
     public void Execute()
     {
-        Ioc.Resolve<ICommand>("IoC.Register", "Commands.CommandInjectable",
-            (Func<object[], object>)(_ => new CommandInjectableCommand()));
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Commands.CommandInjectable",
+            (Func<object[], object>)(_ => new CommandInjectableCommand())).Execute();
     }
 }

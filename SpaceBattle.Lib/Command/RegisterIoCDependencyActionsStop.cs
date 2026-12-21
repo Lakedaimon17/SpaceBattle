@@ -1,16 +1,20 @@
-﻿namespace SpaceBattle.Lib.Command;
+namespace SpaceBattle.Lib.Command;
 
 public class RegisterIoCDependencyActionsStop : ICommand
 {
-    public void Execute()
+    public void Execute() => Register(inactive => inactive);
+
+    internal static void Register(Func<ICommand, ICommand> onCancellation)
     {
-        Ioc.Resolve<ICommand>("IoC.Register", "Actions.Stop",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Commands.Empty", (object[] _) => new EmptyCommand()).Execute();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Actions.Stop",
             (Func<object[], object>)(args =>
             {
+                args = LocalGameComposition.ActionArguments(args);
                 var gameObject = (IDictionary<string, object>)args[0];
-                var cmdType = (string)args[1];
-                return new StopCommand(gameObject, cmdType);
+                var cmdType = LocalGameComposition.ReadActionName(args, 1);
+                return new StopCommand(gameObject, cmdType, onCancellation(Ioc.Resolve<ICommand>("Commands.Empty")));
             })
-        );
+        ).Execute();
     }
 }

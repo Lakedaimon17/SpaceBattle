@@ -26,11 +26,6 @@ public class CollisionCheckAllCommand : ICommand
             var neighbors = grid.GetNearby(id, newPos, 10.0);
             foreach (var otherId in neighbors)
             {
-                if (otherId == id)
-                {
-                    continue;
-                }
-
                 var otherObj = registry[otherId];
                 if (!otherObj.ContainsKey("Position"))
                 {

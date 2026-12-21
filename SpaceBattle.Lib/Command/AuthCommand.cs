@@ -18,10 +18,10 @@ namespace SpaceBattle.Lib.Command
 
         public void Execute()
         {
-            var isAuthorized = Ioc.Resolve<bool>("Authorization.Check", _subjectId, _action, _gameObjectId);
+            var isAuthorized = RequiredDependency.Resolve<bool>("Authorization.Check", _subjectId, _action, _gameObjectId);
             if (!isAuthorized)
             {
-                throw new UnauthorizedAccessException("Игрок не имеет прав совершать действие над этим обьектом");
+                throw new UnauthorizedAccessException("Игрок не имеет прав совершать действие над этим объектом");
             }
         }
     }

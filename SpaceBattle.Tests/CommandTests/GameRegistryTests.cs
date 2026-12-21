@@ -5,24 +5,23 @@ using SpaceBattle.Tests;
 
 namespace SpaceBattle.Tests;
 
-public class GameRegistryTests
+public class GameRegistryTests : ScopedTest
 {
     public GameRegistryTests()
     {
-        new InitScopeBasedIoCImplementationCommand().Execute();
         new RegisterIoCDependencyGameRegistry().Execute();
-
-        var newScope = Ioc.Resolve<object>("Scopes.New", Ioc.Resolve<object>("Scopes.Root"));
-        Ioc.Resolve<ICommand>("Scopes.Current.Set", newScope).Execute();
     }
 
-    [Fact]
-    public void AddAndGetObject_ShouldWork()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AddAndGetObject_ShouldWork(bool usePublicConstructor)
     {
         var id = Guid.NewGuid();
         var obj = new Dictionary<string, object> { { "name", "ship" }, { "x", 10 } };
 
-        var addCmd = Ioc.Resolve<ICommand>("Game.Registry.Add", id, obj);
+        var addCmd = usePublicConstructor ? new AddObjectToRegistryCommand(id, obj)
+            : Ioc.Resolve<ICommand>("Game.Registry.Add", id, obj);
         addCmd.Execute();
 
         var retrieved = Ioc.Resolve<object>("Game.Registry.GetObject", id);

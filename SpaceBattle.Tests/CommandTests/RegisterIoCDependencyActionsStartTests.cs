@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Moq;
 using SpaceBattle.Lib;
@@ -6,39 +6,34 @@ using SpaceBattle.Lib.Command;
 using SpaceBattle.Lib.Interfaces;
 using Xunit;
 
-public class RegisterIoCDependencyActionsStartTests : IDisposable
+public class RegisterIoCDependencyActionsStartTests : ScopedTest
 {
-    private static readonly string[] KeysToClean =
-    {
-        "Specs.Move",
-        "Commands.Move",
-        "Commands.CommandInjectable",
-        "Macro.Move",
-        "Actions.Start"
-    };
-
-    [Fact]
-    public void RegisterIoCDependencyActionsStart_Should_Resolve_And_Execute_Without_Errors()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RegisterIoCDependencyActionsStart_Should_Resolve_And_Execute_Without_Errors(bool viaRegistration)
     {
         var mockReceiver = new Mock<ICommandReceiver>();
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Specs.Move",
-            (Func<object[], object>)(_ => new string[] { "Commands.Move" })).Execute();
-
-        Ioc.Resolve<ICommand>("IoC.Register", "Commands.Move",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Commands.Move",
             (Func<object[], object>)(_ => new Mock<ICommand>().Object)).Execute();
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Commands.CommandInjectable",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Commands.CommandInjectable",
             (Func<object[], object>)(_ => new CommandInjectableCommand())).Execute();
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Macro.Move",
-            (Func<object[], object>)(args =>
-            {
-                var cmd = (ICommand)args[0];
-                var send = (ICommand)args[1];
-                return new MacroCommand(new ICommand[] { cmd, send });
-            })).Execute();
-
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Receiver", (object[] _) => mockReceiver.Object).Execute();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Actions.StepReady", (object[] _) => (object)true).Execute();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Action.Key", (object[] args) => $"Commands.{args[0]}").Execute();
+        new RegisterIoCDependencyActionsStop().Execute();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Queue.Withdraw", (object[] _) => (Action<ICommand>)(_ => { })).Execute();
+        var sent = new List<ICommand>();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Commands.Send", (object[] args) =>
+        {
+            Assert.Same(mockReceiver.Object, args[1]);
+            var outgoing = (ICommand)args[0];
+            sent.Add(outgoing);
+            return new SendCommand(outgoing, (ICommandReceiver)args[1]);
+        }).Execute();
         new RegisterIoCDependencyActionsStart().Execute();
 
         var gameObject = new Dictionary<string, object>
@@ -47,20 +42,21 @@ public class RegisterIoCDependencyActionsStartTests : IDisposable
         };
         string cmdType = "Move";
 
-        var command = Ioc.Resolve<ICommand>("Actions.Start", gameObject, cmdType);
+        var command = viaRegistration
+            ? Ioc.Resolve<ICommand>("Actions.Start", gameObject, cmdType)
+            : new StartCommand(gameObject, cmdType);
 
         Assert.NotNull(command);
         Assert.IsType<StartCommand>(command);
         command.Execute();
+
+        var shell = Assert.IsType<CommandInjectableCommand>(gameObject["repeatableMove"]);
+        Assert.Same(shell, Assert.Single(sent));
+        mockReceiver.Verify(receiver => receiver.Receive(shell), Times.Once);
+        shell.Execute();
+        mockReceiver.Verify(receiver => receiver.Receive(shell), Times.Exactly(2));
     }
 
-    public void Dispose()
-    {
-        foreach (var key in KeysToClean)
-        {
-            Ioc.Unregister(key); // чистка после теста
-        }
-    }
     
     [Fact]
     public void StartCommand_Constructor_Throws_WhenReceiverKeyMissing()

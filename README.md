@@ -23,6 +23,10 @@ dotnet test SpaceBattle.sln --no-build
 
 Для минимального вызова потребитель предоставляет [IMovingObject](SpaceBattle.Lib/Interfaces/IMovingObject.cs) и вызывает `new MoveCommand(obj).Execute()`. Позиция изменяется на сумму прежней позиции и скорости. Готовый запускаемый сценарий с начальными значениями и утверждением — [MoveCommandTests](SpaceBattle.Tests/MotionTests/MoveCommandTests.cs). Для входа через фабрику см. [регистрацию](SpaceBattle.Lib/Motion/RegisterIoCDependencyMoveCommand.cs) и [её тест](SpaceBattle.Tests/MotionTests/RegisterCDependencyMoveCommandTests.cs).
 
+Две игры через один локальный вход проверяются командой `dotnet test SpaceBattle.sln --filter FullyQualifiedName~LocalGamesTests`. [Сценарий и штатная композиция](docs/designs/ioc-migration.md) описывают создание игры, её правила и выполнение приказа.
+
+Локальную дуэль R2 можно запустить командой `dotnet test SpaceBattle.sln --filter FullyQualifiedName~LocalBattleTests`. [Тесты дуэли](SpaceBattle.Tests/Integration/LocalBattleTests.cs) создают флотилии, выдают права и продвигают тики через `LocalGames.Advance`. [Контракт локального боя](docs/designs/local-battle.md) описывает вход и точки расширения.
+
 ## Полная проверка
 
 ```powershell

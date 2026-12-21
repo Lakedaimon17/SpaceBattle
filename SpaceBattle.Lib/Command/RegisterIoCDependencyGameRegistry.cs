@@ -1,31 +1,84 @@
-﻿using SpaceBattle.Lib;
+using SpaceBattle.Lib.Interfaces;
 
 namespace SpaceBattle.Lib;
 
 public class RegisterIoCDependencyGameRegistry : ICommand
 {
+    private const string RepeatPrefix = "repeatable";
+
+    private static string[] RepeatKeys(IDictionary<string, object> item) =>
+        item.Where(pair => pair.Value is ICommandInjectable && pair.Key.StartsWith(RepeatPrefix, StringComparison.Ordinal))
+            .Select(pair => pair.Key).ToArray();
+
+    internal static void Release(IDictionary<string, object> item)
+    {
+        foreach (var key in RepeatKeys(item))
+            Ioc.Resolve<ICommand>("Actions.Stop", item, key[RepeatPrefix.Length..]).Execute();
+        item.Remove(AddObjectToRegistryCommand.Binding);
+    }
+
+    internal static void ReleaseAll()
+    {
+        var registry = Registry();
+        foreach (var item in registry.Values)
+        {
+            // Teardown revokes membership without executing game rules.
+            foreach (var key in RepeatKeys(item)) item.Remove(key);
+            item.Remove(AddObjectToRegistryCommand.Binding);
+        }
+        registry.Clear();
+    }
+
+    internal static Action CaptureRemoval(Guid id)
+    {
+        var registry = Registry();
+        var item = registry[id];
+        var repeats = RepeatKeys(item).Select(key =>
+        {
+            var shell = item[key];
+            var restore = Ioc.Resolve<Action>("Actions.Capture", shell);
+            return (key, shell, restore);
+        }).ToArray();
+
+        return () =>
+        {
+            registry[id] = item;
+            item[AddObjectToRegistryCommand.Binding] = id;
+            foreach (var (key, shell, restore) in repeats)
+            {
+                item[key] = shell;
+                restore();
+            }
+        };
+    }
+
+    internal static Dictionary<Guid, IDictionary<string, object>> Registry() =>
+        Ioc.Resolve<Dictionary<Guid, IDictionary<string, object>>>("Game.Registry");
+
     public void Execute()
     {
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry",
-            (Func<object[], object>)(args =>
-            {
-                var currentScope = Ioc.Resolve<Dictionary<string, object>>("Scopes.Current");
-                if (!currentScope.ContainsKey("GameRegistry"))
-                    currentScope["GameRegistry"] = new Dictionary<Guid, IDictionary<string, object>>();
-                return currentScope["GameRegistry"];
-            })
-        ).Execute();
+        RegisterStorage();
+        RegisterOperations();
+    }
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry.Add",
+    internal static void RegisterStorage()
+    {
+        var objects = new Dictionary<Guid, IDictionary<string, object>>();
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry", (object[] _) => objects).Execute();
+    }
+
+    internal static void RegisterOperations(Action<Guid, IDictionary<string, object>>? onAdding = null)
+    {
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry.Add",
             (Func<object[], object>)(args =>
             {
                 var id = (Guid)args[0];
                 var obj = (IDictionary<string, object>)args[1];
-                return new AddObjectToRegistryCommand(id, obj);
+                return new AddObjectToRegistryCommand(id, obj, onAdding);
             })
         ).Execute();
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry.Delete",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry.Delete",
             (Func<object[], object>)(args =>
             {
                 var id = (Guid)args[0];
@@ -33,7 +86,7 @@ public class RegisterIoCDependencyGameRegistry : ICommand
             })
         ).Execute();
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Game.Registry.GetObject",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry.GetObject",
             (Func<object[], object>)(args =>
             {
                 var id = (Guid)args[0];

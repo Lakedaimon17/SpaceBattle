@@ -7,7 +7,7 @@ using SpaceBattle.Lib.Interfaces;
 
 namespace SpaceBattle.Tests.CommandTests
 {
-    public class RegisterIoCDependencyAuthCheckTests
+    public class RegisterIoCDependencyAuthCheckTests : ScopedTest
     {
         [Fact]
         public void RegisterIoCDependencyAuthCheck_Successfully_Registers_Dependency()
@@ -16,7 +16,7 @@ namespace SpaceBattle.Tests.CommandTests
             {
                 { "ship1", new List<string> { "Action" } }
             };
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.GetPermissions",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.GetPermissions",
                 new Func<object[], object>((object[] args) => (object)permissions)).Execute();
 
             new RegisterIoCDependencyAuthCheck().Execute();
@@ -34,7 +34,7 @@ namespace SpaceBattle.Tests.CommandTests
             {
                 { "*", new List<string> { "Move", "Fire" } }
             };
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.GetPermissions",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.GetPermissions",
                 new Func<object[], object>((object[] args) => (object)permissions)).Execute();
 
             new RegisterIoCDependencyAuthCheck().Execute();
@@ -53,7 +53,7 @@ namespace SpaceBattle.Tests.CommandTests
             {
                 { "ship2", new List<string> { "Move", "Fire" } }
             };
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.GetPermissions",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.GetPermissions",
                 new Func<object[], object>((object[] args) => (object)permissions)).Execute();
 
             new RegisterIoCDependencyAuthCheck().Execute();
@@ -72,7 +72,7 @@ namespace SpaceBattle.Tests.CommandTests
             {
                 { "ship1", new List<string> { "*" } }
             };
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.GetPermissions",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.GetPermissions",
                 new Func<object[], object>((object[] args) => (object)permissions)).Execute();
 
             new RegisterIoCDependencyAuthCheck().Execute();
@@ -91,7 +91,7 @@ namespace SpaceBattle.Tests.CommandTests
             {
                 { "ship1", new List<string> { "Move", "Fire" } }
             };
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.GetPermissions",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.GetPermissions",
                 new Func<object[], object>((object[] args) => (object)permissions)).Execute();
 
             new RegisterIoCDependencyAuthCheck().Execute();
@@ -110,7 +110,7 @@ namespace SpaceBattle.Tests.CommandTests
             {
                 { "ship1", new List<string> { "Fire", "Repair" } }
             };
-            Ioc.Resolve<ICommand>("IoC.Register", "Authorization.GetPermissions",
+            Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.GetPermissions",
                 new Func<object[], object>((object[] args) => (object)permissions)).Execute();
 
             new RegisterIoCDependencyAuthCheck().Execute();

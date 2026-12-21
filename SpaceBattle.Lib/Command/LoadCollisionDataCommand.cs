@@ -39,7 +39,7 @@ public class LoadCollisionDataCommand : ICommand
             collisionDataList.Add(new CollisionData { Type = dto.Type, LocalCircles = circles });
         }
 
-        Ioc.Resolve<ICommand>("IoC.Register", "Collision.Shape",
+        Ioc.Resolve<App.ICommand>("IoC.Register", "Collision.Shape",
             (Func<object[], object>)(args =>
             {
                 string type = (string)args[0];

@@ -3,7 +3,7 @@ using SpaceBattle.Lib.Command;
 
 namespace SpaceBattle.Tests.CommandTests
 {
-    public class AdapterRegistrationTests
+    public class AdapterRegistrationTests : ScopedTest
     {
         [Fact]
         public void Register_AllowsResolvingIMovingObjectFromDictionary()

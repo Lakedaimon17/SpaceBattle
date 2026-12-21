@@ -12,9 +12,12 @@ public class DeleteObjectFromRegistryCommand : ICommand
     public void Execute()
     {
         var registry = Ioc.Resolve<Dictionary<Guid, IDictionary<string, object>>>("Game.Registry");
-        if (!registry.Remove(_id))
+        if (!registry.TryGetValue(_id, out var target))
         {
             throw new KeyNotFoundException($"Объект с id {_id} не найден");
         }
+
+        RegisterIoCDependencyGameRegistry.Release(target);
+        registry.Remove(_id);
     }
 }

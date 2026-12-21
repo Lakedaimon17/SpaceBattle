@@ -5,7 +5,7 @@ using SpaceBattle.Lib.Command;
 using SpaceBattle.Lib.Interfaces;       
 using Xunit;
 
-public class RegisterIoCDependencyActionsStopTests
+public class RegisterIoCDependencyActionsStopTests : ScopedTest
 {
     [Fact]
     public void RegisterIoCDependencyActionsStop_Should_Resolve()
