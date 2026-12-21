@@ -12,7 +12,11 @@ internal sealed class SubscriptionOutput(int capacity, ChannelCounters counters)
     {
         lock (_channel)
         {
-            if (!_channel.Writer.TryWrite(message)) return false;
+            if (!_channel.Writer.TryWrite(message))
+            {
+                counters.Overflow();
+                return false;
+            }
             counters.ObserveOutput(_channel.Reader.Count);
             return true;
         }

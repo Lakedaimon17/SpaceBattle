@@ -35,8 +35,16 @@ internal sealed class HostSessions
     private bool _closed;
     private readonly LocalParticipation _service;
     private readonly GameChannelOptions _channel;
-    private readonly Dictionary<Guid, GameRoute> _routes = [];
-    private readonly Dictionary<Guid, ReceiptJournal> _receipts = [];
+    private GameOwners _owners = null!;
+    internal void Start(GameOwners owners)
+    {
+        _owners = owners;
+        owners.Configure(_channel, Counters);
+    }
+    internal void CheckCaller() => _owners.CheckCaller();
+
+    // Called inside the participation transaction that confirms the last seat.
+    internal void Assign(LocalParticipation service, Guid proposal) => _owners.Assign(service, proposal);
     internal ChannelCounters Counters { get; } = new();
 
     internal HostSessions(GameChannelOptions channel)
@@ -45,6 +53,18 @@ internal sealed class HostSessions
         _service = new LocalParticipation(() =>
         {
             Ioc.Resolve<App.ICommand>("IoC.Register", "Step.Clock", (object[] _) => channel.Clock).Execute();
+            StartingFleets.Register(assignment =>
+            {
+                LocalGames.LimitCommands(channel.CommandCapacity, Counters.Commands);
+                Ioc.Resolve<App.ICommand>("IoC.Register", "Step.Projection", (object[] args) =>
+                {
+                    var projection = StepProjection.Capture(assignment, (TickResult)args[1],
+                        (IReadOnlyList<StepAnswer>)args[2]);
+                    Counters.Published(projection);
+                    return projection;
+                }).Execute();
+                StartingFleets.Configure(assignment);
+            });
         });
     }
 
@@ -67,53 +87,36 @@ internal sealed class HostSessions
     internal T UsePlayer<T>(PlayerSession session, Func<LocalParticipation, PlayerContext, T> action) =>
         Use(service => action(service, Find(session.AccessToken).Context));
 
-    internal void Signal(Guid gameId, ICommand action) => Use(service =>
+    internal void Signal(Guid gameId, ICommand action)
     {
-        service.Games.Schedule(gameId, action);
-        if (_routes.TryGetValue(gameId, out var route))
-        {
-            if (!route.WaitingForReplies) route.AdvanceLocal([]);
-        }
-        else service.Games.Advance(gameId);
-        return true;
-    });
+        ArgumentNullException.ThrowIfNull(action);
+        Drive(gameId, [], action);
+    }
 
-    internal TickResult Advance(Guid gameId, LocalOrder[] orders) => Use(service =>
+    internal TickResult Advance(Guid gameId, LocalOrder[] orders) => Drive(gameId, orders, null)!;
+
+    private TickResult? Drive(Guid gameId, LocalOrder[] orders, ICommand? signal)
     {
-        if (_routes.TryGetValue(gameId, out var route)) return route.AdvanceLocal(orders);
-        return service.Games.Advance(gameId, orders);
-    });
+        CheckCaller();
+        var address = Use(_ => _owners[gameId]);
+        return address.Drive(_service, orders, signal);
+    }
 
-    private IGameSubscription Subscribe(PlayerSession session, Guid id, GameRole role, long? lastSeen) =>
-        UsePlayer(session, (service, player) =>
-        {
-            ArgumentOutOfRangeException.ThrowIfNegative(lastSeen.GetValueOrDefault(), nameof(lastSeen));
-            var agent = role switch
-            {
-                GameRole.Agent => service.GetAgentState(player, id),
-                GameRole.Observer => null,
-                _ => throw new ArgumentOutOfRangeException(nameof(role))
-            };
-            var battle = agent?.Battle ?? service.Observe(id);
-            if (!_routes.TryGetValue(id, out var route))
-            {
-                if (!_receipts.TryGetValue(id, out var journal))
-                    _receipts.Add(id, journal = new ReceiptJournal(_channel.ReceiptSteps));
-                route = new GameRoute(_gate, service, _channel, id, journal, Counters, () => _routes.Remove(id));
-                _routes.Add(id, route);
-            }
-            return route.Attach(player, battle, agent, lastSeen);
-        });
+    private IGameSubscription Subscribe(PlayerSession session, Guid id, GameRole role, long? lastSeen)
+    {
+        CheckCaller();
+        var (address, player) = UsePlayer(session, (_, context) => (_owners[id], context));
+        return address.Subscribe(_service, player, role, lastSeen, _channel, Counters);
+    }
 
-    internal void Close()
+    internal Task CloseAsync()
     {
         lock (_gate)
         {
             _closed = true;
-            foreach (var route in _routes.Values.ToArray()) route.Close();
-            _receipts.Clear();
             _players.Clear();
         }
+        return _owners?.StopAsync() ?? Task.CompletedTask;
     }
 
     private sealed class ParticipationApi(HostSessions host) : IParticipationApi

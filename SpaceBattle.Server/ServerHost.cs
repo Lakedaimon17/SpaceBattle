@@ -25,6 +25,7 @@ public sealed class ServerHost : IAsyncDisposable
         using (GameScopes.Enter(defaults))
         {
             Endpoints.RegisterDefaults();
+            Scheduling.RegisterDefaults();
         }
 
         var scope = GameScopes.Create(defaults);
@@ -36,6 +37,7 @@ public sealed class ServerHost : IAsyncDisposable
             using (GameScopes.Enter(scope))
             {
                 configure?.Invoke();
+                lifetime.Sessions.Start(Ioc.Resolve<GameOwners>(Scheduling.Routes));
                 game = lifetime.Resolve<IGameEndpoint>(Endpoints.Game, lifetime.Sessions.Game);
                 participation = lifetime.Resolve<IParticipationEndpoint>(
                     Endpoints.Participation, lifetime.Sessions.Participation);
@@ -58,7 +60,11 @@ public sealed class ServerHost : IAsyncDisposable
 
     public void Signal(Guid gameId, ICommand action) => _sessions.Signal(gameId, action);
 
-    public Task StopAsync() => _shutdown.Value;
+    public Task StopAsync()
+    {
+        _sessions.CheckCaller();
+        return _shutdown.Value;
+    }
     public ValueTask DisposeAsync() => new(StopAsync());
 
     private sealed class Lifetime(object scope, GameChannelOptions channel)
@@ -83,7 +89,7 @@ public sealed class ServerHost : IAsyncDisposable
 
         internal async Task ShutdownAsync(Exception? startupError = null)
         {
-            Sessions.Close();
+            await Sessions.CloseAsync().ConfigureAwait(false);
             var failures = new List<Exception>();
             while (_owned.TryPop(out var endpoint))
             {

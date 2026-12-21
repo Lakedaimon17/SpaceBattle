@@ -122,6 +122,154 @@ public sealed class StepExecutionTests : ScopedTest
     }
 
     [Fact]
+    public void FullQueueRollsBackNestedSendsAndFuelBeforeTheNextBattleRuns()
+    {
+        var sends = 0;
+        var peak = 0;
+        var service = Service(() => BattleRules.Register("TwoSends", _ => () =>
+        {
+            LocalGames.LimitCommands(1, count => peak = Math.Max(peak, count));
+            Register("Game.Action.Decorate", args => new Command(() =>
+            {
+                ((ICommand)args[2]).Execute();
+                var receiver = Ioc.Resolve<SpaceBattle.Lib.Interfaces.ICommandReceiver>("Game.Queue.Receiver");
+                var extra = new Command(() => sends++);
+                receiver.Receive(extra);
+                receiver.Receive(extra);
+            }));
+        }));
+        var fuel = new RuleDescriptor("FuelMovement", ("Cost", "2"));
+        var a = new Duel(service, null, fuel, new RuleDescriptor("TwoSends"));
+        var b = new Duel(service, null, fuel);
+        var step = a.Open();
+        var receipt = a.Reply(step, a.A, "Move");
+        Assert.Throws<InvalidOperationException>(() => a.Reply(step, a.B, "Move"));
+        Assert.Null(step.ReceiptFor(a.B));
+        a.Reply(step, a.B);
+        service.AdvanceStep(step);
+        Assert.Equal(0, a.View.Objects[a.Ship].Position[0]);
+        Assert.Equal(4, Assert.Single(a.Agent.Ships).Fuel);
+        Assert.Equal(new ReplyOutcome(receipt, 1, ReplyEffect.Rejected, OrderFailure.RuleRejected),
+            Assert.Single(a.Agent.Outcomes));
+        a.Play();
+        Assert.Equal(0, sends);
+        Assert.Equal(1, peak);
+        b.Play("Move");
+        Assert.Equal(1, b.View.Objects[b.Ship].Position[0]);
+        Assert.Equal(2, Assert.Single(b.Agent.Ships).Fuel);
+    }
+
+    [Fact]
+    public void ExecutionFactoryWrapsOnlyTheConfiguredBattleAndReusesOneCommand()
+    {
+        var caller = Scope;
+        var created = 0;
+        var visits = new List<long>();
+        var service = Service(() => BattleRules.Register("TraceExecution", _ => () =>
+            Register("Battle.Execution", args =>
+            {
+                created++;
+                var next = (Action)args[0];
+                return new Command(() =>
+                {
+                    visits.Add(Ioc.Resolve<long>("Battle.Time"));
+                    next();
+                });
+            })));
+        var a = new Duel(service);
+        var b = new Duel(service, null, new RuleDescriptor("TraceExecution"));
+        Assert.Equal(a.Ship, b.Ship);
+        var step = b.Open();
+        b.Reply(step, b.A, "Move");
+        b.Reply(step, b.B);
+        Assert.Null(service.AdvanceStepCommand(step));
+        Assert.Equal([1L], visits);
+        Assert.Equal(0, b.View.Objects[b.Ship].Position[0]);
+        Assert.Equal(1, a.Play("Move").Objects[a.Ship].Position[0]);
+        Assert.Equal([1L], visits);
+        Assert.Equal(1, service.AdvanceStepCommand(step)!.Objects[b.Ship].Position[0]);
+        b.Play();
+        Assert.Equal([1L, 1L, 2L], visits);
+        Assert.Equal(1, created);
+        Assert.Same(caller, Scope);
+    }
+
+    [Fact]
+    public void NestedNetworkEntryCannotAttachItsReceiptsToALocalTick()
+    {
+        var game = new Duel(Service());
+        var step = game.Open();
+        game.Reply(step, game.A);
+        game.Reply(step, game.B);
+        game.Service.Games.Schedule(game.Id, new Command(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => game.Service.AdvanceStepCommand(step));
+            Assert.Equal(StepState.Ready, step.Poll());
+        }));
+        game.Service.Games.Advance(game.Id);
+        Assert.Empty(game.Agent.Outcomes);
+        Assert.Equal(StepState.Closed, step.Poll());
+    }
+
+    [Fact]
+    public void PausedStepKeepsItsBatchRechecksRightsAndQueuesLaterSignalsForTheNextTick()
+    {
+        var caller = Scope;
+        var allowed = true;
+        var service = Service(() => StartingFleets.Register(assignment =>
+        {
+            StartingFleets.Configure(assignment);
+            Register("Authorization.Check", args => (string)args[0] != "opponent" || allowed);
+        }));
+        var game = new Duel(service);
+        var initial = game.View;
+        var step = game.Open();
+        Assert.Null(service.AdvanceStepCommand(step));
+        var second = game.Reply(step, game.B, "Move");
+        var first = game.Reply(step, game.A, "Move");
+        var events = new List<long>();
+        var signal = new Command(() => events.Add(Ioc.Resolve<long>("Battle.Time")));
+        service.Games.Schedule(game.Id, new Command(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => service.AdvanceStepCommand(step));
+            Assert.Throws<InvalidOperationException>(() => service.Games.Schedule(game.Id, signal));
+            signal.Execute();
+        }));
+        Assert.Null(service.AdvanceStepCommand(step));
+        Assert.Same(caller, Scope);
+        Assert.Equal(StepState.Claimed, step.Poll());
+        Assert.Null(step.TakeReady());
+        Assert.Null(service.AdvanceStep(step));
+        Assert.Throws<InvalidOperationException>(() => service.Games.Advance(game.Id));
+        Assert.Same(first, game.Reply(step, game.A, "Move"));
+        allowed = false;
+        service.Games.Schedule(game.Id, signal);
+        Assert.Null(service.AdvanceStepCommand(step));
+        Assert.Empty(events);
+        Assert.Null(service.AdvanceStepCommand(step));
+        Assert.Equal([1L], events);
+        Assert.Same(initial, game.View);
+        Assert.Equal(0, service.Games.State(game.Id).Number);
+        var next = service.AdvanceStepCommand(step)!;
+        Assert.Equal(1, next.Number);
+        Assert.Equal(1, next.Objects[game.Ship].Position[0]);
+        Assert.Equal(8, next.Objects[game.Target].Position[0]);
+        Assert.Equal(["pilot", "opponent"], service.Games.State(game.Id).Orders.Select(x => x.Participant));
+        Assert.Same(first, Assert.Single(game.Agent.Outcomes).Receipt);
+        Assert.Equal(new ReplyOutcome(second, 1, ReplyEffect.Rejected, OrderFailure.AccessDenied),
+            Assert.Single(service.GetAgentState(game.B, game.Id).Outcomes));
+        Assert.Null(service.AdvanceStepCommand(step));
+        game.Play();
+        Assert.Equal([1L, 2L], events);
+        var taken = game.Open();
+        game.Reply(taken, game.A);
+        game.Reply(taken, game.B);
+        Assert.NotNull(taken.TakeReady());
+        Assert.Null(service.AdvanceStepCommand(taken));
+        Assert.Same(caller, Scope);
+    }
+
+    [Fact]
     public void ForeignStepWithIdenticalIdentifiersCannotBeClaimed()
     {
         var game = new Duel(Service());
@@ -256,8 +404,10 @@ public sealed class StepExecutionTests : ScopedTest
         Assert.DoesNotContain("Internal diagnostic", issue.ToString());
     }
 
-    [Fact]
-    public void ACommittedHitAndFinalFrameSurviveFailedAccountingAndRetry()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACommittedHitAndFinalFrameSurviveFailedAccountingAndRetry(bool sliced)
     {
         var caller = Scope;
         var fail = true;
@@ -286,7 +436,15 @@ public sealed class StepExecutionTests : ScopedTest
         var last = game.Open();
         game.Reply(last, game.A);
         game.Reply(last, game.B);
-        Assert.Throws<IOException>(() => service.AdvanceStep(last));
+        if (sliced)
+        {
+            Assert.Null(service.AdvanceStepCommand(last));
+            Assert.Equal(4, game.View.Number);
+            Assert.Same(caller, Scope);
+            Assert.Throws<IOException>(() => service.AdvanceStepCommand(last));
+            Assert.Null(service.AdvanceStepCommand(last));
+        }
+        else Assert.Throws<IOException>(() => service.AdvanceStep(last));
         Assert.Same(caller, Scope);
         Assert.Throws<KeyNotFoundException>(() => service.Games.State(game.Id));
         Assert.Throws<KeyNotFoundException>(() => service.GetResult(game.A, game.Id));
@@ -345,8 +503,10 @@ public sealed class StepExecutionTests : ScopedTest
         Assert.Contains(shot, game.View.Objects.Keys);
     }
 
-    [Fact]
-    public void FailedProjectionAfterAHitKeepsThePreviousTickAndDoesNotStopTheNeighbor()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedProjectionAfterAHitKeepsThePreviousTickAndDoesNotStopTheNeighbor(bool sliced)
     {
         var caller = Scope;
         var service = Service(() => BattleRules.Register("BrokenView", _ => () =>
@@ -365,7 +525,20 @@ public sealed class StepExecutionTests : ScopedTest
         var previous = broken.Agent;
         var local = service.Games.State(broken.Id);
         Assert.Equal(4, previous.Battle.Number);
-        Assert.Throws<IOException>(() => broken.Play());
+        if (sliced)
+        {
+            var last = broken.Open();
+            broken.Reply(last, broken.A);
+            broken.Reply(last, broken.B);
+            Assert.Null(service.AdvanceStepCommand(last));
+            Assert.Same(previous, broken.Agent);
+            Assert.Same(caller, Scope);
+            normal.Play("Fire");
+            Assert.Throws<IOException>(() => service.AdvanceStepCommand(last));
+            Assert.Equal(StepState.Closed, last.Poll());
+            Assert.Throws<InvalidOperationException>(() => service.Games.Schedule(broken.Id, new Command(() => { })));
+        }
+        else Assert.Throws<IOException>(() => broken.Play());
         Assert.Same(caller, Scope);
         Assert.Same(previous, broken.Agent);
         Assert.Same(local, service.Games.State(broken.Id));
@@ -374,7 +547,7 @@ public sealed class StepExecutionTests : ScopedTest
         Assert.Throws<InvalidOperationException>(() => broken.Open());
         Assert.Throws<KeyNotFoundException>(() => service.RetryResult(broken.Id));
         Assert.Empty(service.GetHistory(broken.A));
-        normal.Play("Fire");
+        if (!sliced) normal.Play("Fire");
         for (var i = 0; i < 4; i++) normal.Play();
         Assert.Single(normal.View.Hits);
         Assert.Equal(normal.Id, Assert.Single(service.GetHistory(broken.A)).GameId);
@@ -382,8 +555,10 @@ public sealed class StepExecutionTests : ScopedTest
         Assert.Same(caller, Scope);
     }
 
-    [Fact]
-    public void HandledFailureAfterMovementRollsBackBothPositionAndFuelBeforePublishing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HandledFailureAfterMovementRollsBackBothPositionAndFuelBeforePublishing(bool sliced)
     {
         var changed = false;
         var service = Service(() => StartingFleets.Register(assignment =>
@@ -399,7 +574,18 @@ public sealed class StepExecutionTests : ScopedTest
             Register("ExceptionHandler", _ => Ioc.Resolve<ICommand>("Commands.Empty"));
         }));
         var game = new Duel(service, null, new RuleDescriptor("FuelMovement", ("Cost", "2")));
-        game.Play("Move");
+        if (sliced)
+        {
+            var previous = game.Agent;
+            var step = game.Open();
+            game.Reply(step, game.A, "Move");
+            game.Reply(step, game.B);
+            Assert.Null(service.AdvanceStepCommand(step));
+            Assert.True(changed);
+            Assert.Same(previous, game.Agent);
+            Assert.Equal(1, service.AdvanceStepCommand(step)!.Number);
+        }
+        else game.Play("Move");
         Assert.True(changed);
         Assert.Equal([0, 0], game.View.Objects[game.Ship].Position.ToArray());
         Assert.Equal(4, Assert.Single(game.Agent.Ships).Fuel);

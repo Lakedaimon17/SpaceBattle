@@ -9,12 +9,14 @@ internal static class LocalGameComposition
     internal static void Register(string key, Func<object[], object> factory) =>
         Ioc.Resolve<App.ICommand>("IoC.Register", key, factory).Execute();
 
-    private sealed class QueueReceiver(Queue<ICommand> queue, ActionJournal journal) : ICommandReceiver
+    private sealed class QueueReceiver(BattleTick tick) : ICommandReceiver
     {
         public void Receive(ICommand command)
         {
+            tick.RequireSpace(1);
+            var queue = tick.Queue;
             var index = queue.Count;
-            journal.Record(() =>
+            tick.Journal.Record(() =>
             {
                 var count = queue.Count;
                 for (var i = 0; i < count; i++)
@@ -29,6 +31,8 @@ internal static class LocalGameComposition
 
     internal static void RegisterCommon()
     {
+        QuantumExecutor.Register();
+        Register("Battle.Execution", args => new Callback((Action)args[0]));
         Register("Game.Action.Key", args => $"Commands.{args[0]}");
         Register("Game.Action.Permission", args => args[0] is "Start"
             ? $"Start.{ReadActionName((object[])args[1], 0)}" : (string)args[0]);
@@ -82,8 +86,8 @@ internal static class LocalGameComposition
         var reactions = new ReactionRules();
         Register("Battle.Reactions", _ => reactions);
         Register("Game.Action.RecordUndo", _ => (Action<Action>)tick.Journal.Record);
-        var queue = new Queue<ICommand>();
-        var receiver = new QueueReceiver(queue, tick.Journal);
+        var queue = tick.Queue;
+        var receiver = new QueueReceiver(tick);
         Register("Game.Queue.Receiver", _ => receiver);
         Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Queue", (object[] _) => queue).Execute();
         Action<ICommand> withdraw = shell =>

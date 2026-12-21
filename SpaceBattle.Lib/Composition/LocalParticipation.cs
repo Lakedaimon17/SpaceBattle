@@ -164,7 +164,7 @@ public sealed class LocalParticipation
             LocalGameComposition.Register("Battle.Completed", _ => (Action<TickResult>)(tick =>
             {
                 _results.Capture(assignment, tick);
-                _finals.Add(assignment.GameId, publisher.Current);
+                lock (_finals) _finals.Add(assignment.GameId, publisher.Current);
                 RetryResult(assignment.GameId);
             }));
             RegisterSteps(assignment, clock);
@@ -205,31 +205,45 @@ public sealed class LocalParticipation
         return Ioc.Resolve<StepReceiver>("Step.Receiver", window);
     }
 
-    public ObserverFrame? AdvanceStep(StepReceiver step)
+    public ObserverFrame? AdvanceStep(StepReceiver step) => AdvanceStep(step, single: false);
+
+    // Called by the owner after readiness. A null result on a claimed step means more work.
+    public ObserverFrame? AdvanceStepCommand(StepReceiver step) => AdvanceStep(step, single: true);
+
+    private ObserverFrame? AdvanceStep(StepReceiver step, bool single)
     {
         ArgumentNullException.ThrowIfNull(step);
-        if (step.Poll() != StepState.Ready) return null;
+        var state = step.Poll();
+        if (state != StepState.Ready && !(single && state == StepState.Claimed)) return null;
         using var entered = Games.Enter(step.GameId);
         var assignment = Ioc.Resolve<BattleAssignment>("Participation.Assignment");
-        if (!step.BelongsTo(Ioc.Resolve<BattleTick>("Battle.Tick")))
+        var tick = Ioc.Resolve<BattleTick>("Battle.Tick");
+        if (!step.BelongsTo(tick))
             throw new UnauthorizedAccessException("This step belongs to another battle.");
 
         var publisher = Ioc.Resolve<StepPublisher>("Step.Publisher");
-        var batch = step.TakeReady()!;
-        publisher.Advance(batch, () => Games.AdvancePrepared(step.GameId, () =>
+        LocalOrder[]? incoming = null;
+        if (state == StepState.Ready)
         {
+            // A nested call from a local tick must not take its batch or replace its projection.
+            tick.CheckActive();
+            var batch = step.TakeReady()!;
             var orders = new List<LocalOrder>();
             foreach (var answer in batch)
                 if (answer.Order is { } order)
                     orders.Add(PrepareOrder(assignment, order, answer.Receipt));
-            return orders.ToArray();
-        }));
-        return publisher.Current.Observer;
+            incoming = orders.ToArray();
+            publisher.Begin(step, batch);
+        }
+        else if (publisher.Pending != step) return null;
+
+        return Games.AdvanceCurrent(step.GameId, incoming, single) is null ? null : publisher.Current.Observer;
     }
 
     private StepProjection ReadProjection(Guid gameId)
     {
-        if (_finals.TryGetValue(gameId, out var final)) return final;
+        lock (_finals)
+            if (_finals.TryGetValue(gameId, out var final)) return final;
         using var entered = Games.Enter(gameId);
         Ioc.Resolve<BattleAssignment>("Participation.Assignment");
         return Ioc.Resolve<StepPublisher>("Step.Publisher").Current;

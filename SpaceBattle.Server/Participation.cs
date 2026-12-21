@@ -82,7 +82,7 @@ internal sealed class Participant(HostSessions host, PlayerSession session) : IP
     {
         service.ConfirmProposal(player, id);
         if (service.GetProposal(player, id).Status == ProposalStatus.Confirmed)
-            service.Assign(Guid.NewGuid(), id, Guid.NewGuid());
+            host.Assign(service, id);
         return true;
     });
 

@@ -14,11 +14,12 @@ internal interface IDuelClient : IDisposable
     Task Order(long step, string action, Guid objectId);
 }
 
-internal sealed class GameClient(Guid game, string token) : IDuelClient
+internal sealed class GameClient(Guid game, string token, TimeSpan? timeout = null) : IDuelClient
 {
     internal readonly ClientWebSocket Socket = new();
-    private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(15));
+    private readonly CancellationTokenSource _deadline = new(timeout ?? TimeSpan.FromSeconds(15));
     private readonly byte[] _buffer = new byte[32768];
+    internal int FrameBytes { get; private set; }
 
     internal async Task Connect(ServerHost host, string role = "agent", long? lastSeen = null)
     {
@@ -47,6 +48,7 @@ internal sealed class GameClient(Guid game, string token) : IDuelClient
             Assert.Equal(WebSocketMessageType.Text, frame.MessageType);
             offset += frame.Count;
         } while (!frame.EndOfMessage);
+        FrameBytes = offset;
         var data = JsonSerializer.Deserialize<JsonElement>(bytes.AsSpan(0, offset));
         Assert.Equal(1, data.GetProperty("version").GetInt32());
         Assert.Equal(game, data.GetProperty("gameId").GetGuid());

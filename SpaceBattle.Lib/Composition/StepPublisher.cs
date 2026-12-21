@@ -6,13 +6,18 @@ internal sealed class StepPublisher(BattleAssignment assignment)
     private IReadOnlyList<StepAnswer> _answers = [];
     internal StepProjection Current { get; private set; } = null!;
 
-    internal void Advance(IReadOnlyList<StepAnswer> answers, Action advance)
+    internal StepReceiver? Pending { get; private set; }
+
+    internal void Begin(StepReceiver step, IReadOnlyList<StepAnswer> answers)
     {
+        Pending = step;
         _answers = answers;
-        try { advance(); }
-        finally { _answers = []; }
     }
 
-    internal void Publish(TickResult tick) =>
+    internal void Publish(TickResult tick)
+    {
         Current = Ioc.Resolve<StepProjection>("Step.Projection", assignment, tick, _answers);
+        Pending = null;
+        _answers = [];
+    }
 }

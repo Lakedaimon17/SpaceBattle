@@ -114,7 +114,7 @@ public sealed class ReadinessTests
         Assert.Same(oldest, Take(slow, State, 1));
         Take(slow, State, 2);
         await slow.Messages.Completion.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(new ChannelTraffic(0, 0, 0, 0, 2), host.Traffic);
+        Assert.Equal(new ChannelTraffic(0, 0, 0, 0, 2) { PeakCommands = 1, OutputFull = 1 }, host.Traffic);
     }
 
     // Hold the first Receive at the deadline check without advancing the clock.

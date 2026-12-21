@@ -10,8 +10,23 @@ using Duel = SpaceBattle.Tests.GameChannelTests.Duel;
 namespace SpaceBattle.Tests;
 
 // Small R5 loopback profile. Assert conservation and progress, never a machine-specific rate.
-public sealed class ChannelMeasurements(ITestOutputHelper output)
+public sealed partial class ChannelMeasurements(ITestOutputHelper output)
 {
+    [Fact]
+    public async Task ScheduledStateUsesTheRequestedWireSize()
+    {
+        await using var host = await ServerHost.StartAsync(() =>
+        {
+            Scheduling.RegisterWorkers(2);
+            Endpoints.RegisterGame(exchange => new WebSocketGameEndpoint(exchange, 2048));
+        });
+        var duel = new Duel(host);
+        using var pilot = new GameClient(duel.Game, duel.A.AccessToken);
+        await pilot.Connect(host);
+        await pilot.State(0, duel.Ship);
+        Assert.Equal(2048, pilot.FrameBytes);
+    }
+
     private const int Warmup = 2, Steps = 20;
     private static double Ms(long start) => Stopwatch.GetElapsedTime(start).TotalMilliseconds;
 

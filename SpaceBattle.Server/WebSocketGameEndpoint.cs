@@ -19,13 +19,18 @@ public sealed class WebSocketGameEndpoint : IGameEndpoint
     };
 
     private readonly IGameCodec _codec;
+    private readonly int _minimumStateBytes;
     private readonly LoopbackListener _listener;
 
     public IGameExchange Exchange { get; }
     public Uri Address => new UriBuilder(_listener.Address) { Scheme = "ws" }.Uri;
 
-    public WebSocketGameEndpoint(IGameExchange exchange)
+    public WebSocketGameEndpoint(IGameExchange exchange) : this(exchange, 0) { }
+
+    public WebSocketGameEndpoint(IGameExchange exchange, int minimumStateBytes)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(minimumStateBytes);
+        _minimumStateBytes = minimumStateBytes;
         Exchange = exchange;
         _codec = Ioc.Resolve<IGameCodec>("Endpoint.Codec");
         _listener = new LoopbackListener();
@@ -81,7 +86,7 @@ public sealed class WebSocketGameEndpoint : IGameEndpoint
 
         IGameSubscription? subscription;
         try { subscription = Subscribe(request.Request, session); }
-
+        catch (GameBusyException) { request.Response.StatusCode = StatusCodes.Status503ServiceUnavailable; return; }
         catch (FormatException) { request.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
         catch (KeyNotFoundException) { request.Response.StatusCode = StatusCodes.Status404NotFound; return; }
         catch (UnauthorizedAccessException) { request.Response.StatusCode = StatusCodes.Status404NotFound; return; }
@@ -117,11 +122,18 @@ public sealed class WebSocketGameEndpoint : IGameEndpoint
         return await receive;
     }
 
-    private static async Task SendAsync(WebSocket socket, IGameSubscription connection)
+    private async Task SendAsync(WebSocket socket, IGameSubscription connection)
     {
         await foreach (var message in connection.Messages.ReadAllAsync())
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(message, Json);
+            // Optional wire-size floor for loopback measurements. JSON permits trailing whitespace.
+            if (message.Type == GameMessageType.State && bytes.Length < _minimumStateBytes)
+            {
+                var length = bytes.Length;
+                Array.Resize(ref bytes, _minimumStateBytes);
+                bytes.AsSpan(length).Fill((byte)' ');
+            }
             await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, connection.Disconnected);
         }
     }

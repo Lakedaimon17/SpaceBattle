@@ -148,7 +148,7 @@ internal sealed class ApplicationCatalog
     internal BattleAssignment Assign(Guid id, Guid proposalId, Guid gameId,
         Action<BattleAssignment> create, Action<Guid> finish)
     {
-        // Serialize creation on the single-threaded host, but let players withdraw during setup.
+        // Serialize assignment creation, but let players withdraw during local setup.
         if (Monitor.IsEntered(_assignments))
             throw new InvalidOperationException("Cannot start another assignment during game setup.");
 

@@ -2,7 +2,7 @@ using SpaceBattle.Lib;
 
 namespace SpaceBattle.Server;
 
-// One journal per battle, guarded by the host lock. It outlives the last subscription.
+// One journal per battle, guarded by the game lock. It outlives the last subscription.
 internal sealed class ReceiptJournal(int retainedSteps)
 {
     internal sealed record Entry(GameReply Reply, ReplyDecision Receipt);

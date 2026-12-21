@@ -21,10 +21,15 @@ public sealed class GameChannelOptions
     public int Capacity { get; }
     public int ReceiptSteps { get; }
     public int InputCapacity { get; }
+    public int RouterCapacity { get; }
+    public int WorkerCapacity { get; }
+    public int CommandCapacity { get; }
+    public int ReadyCapacity { get; }
     public TimeProvider Clock { get; }
 
     public GameChannelOptions(TimeSpan? window = null, int capacity = 64, TimeProvider? clock = null,
-        int receiptSteps = 64, int inputCapacity = 8)
+        int receiptSteps = 64, int inputCapacity = 8, int routerCapacity = 128,
+        int workerCapacity = 64, int commandCapacity = 64, int readyCapacity = 64)
     {
         Window = window ?? TimeSpan.FromSeconds(30);
         ArgumentOutOfRangeException.ThrowIfLessThan(Window, TimeSpan.FromMilliseconds(1));
@@ -32,6 +37,14 @@ public sealed class GameChannelOptions
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 2); // Initial state and request.
         ArgumentOutOfRangeException.ThrowIfLessThan(receiptSteps, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(inputCapacity, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(routerCapacity, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(workerCapacity, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(commandCapacity, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(readyCapacity, 1);
+        RouterCapacity = routerCapacity;
+        WorkerCapacity = workerCapacity;
+        CommandCapacity = commandCapacity;
+        ReadyCapacity = readyCapacity;
         InputCapacity = inputCapacity;
         ReceiptSteps = receiptSteps;
         Capacity = capacity;

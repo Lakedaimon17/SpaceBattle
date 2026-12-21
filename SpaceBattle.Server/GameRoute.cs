@@ -3,15 +3,16 @@ using SpaceBattle.Lib;
 
 namespace SpaceBattle.Server;
 
-// Admission and busy notifications bypass the host lock.
+// Admission and busy notifications bypass the per-game lock.
 internal sealed class GameRoute(object gate, LocalParticipation service, GameChannelOptions options,
-    Guid id, ReceiptJournal journal, ChannelCounters counters, Action release)
+    Guid id, ReceiptJournal journal, ChannelCounters counters, GameLoop loop, Action release) : ICommand
 {
     private int _inputDepth;
     private long _published;
     private readonly HashSet<Subscription> _clients = [];
     private StepReceiver? _step;
     private ITimer? _timer;
+    private bool _queued;
 
     internal IGameSubscription Attach(PlayerContext player, ObserverFrame battle, AgentFrame? agent, long? lastSeen)
     {
@@ -21,12 +22,12 @@ internal sealed class GameRoute(object gate, LocalParticipation service, GameCha
             _timer = options.Clock.CreateTimer(OnDeadline, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             Open();
         }
-        var ready = _step?.Poll() == StepState.Ready;
+        var state = _step?.Poll();
         var client = new Subscription(this, agent is null ? null : player, options.Capacity, lastSeen, counters);
         _clients.Add(client);
         // A delayed timer must not give the new connection a request for an expired step.
-        if (ready) Advance();
-        else Publish(client, battle, agent);
+        if (state == StepState.Ready) CheckReady();
+        else Publish(client, battle, agent, state == StepState.Claimed);
         return client;
     }
 
@@ -39,24 +40,34 @@ internal sealed class GameRoute(object gate, LocalParticipation service, GameCha
     private void Schedule() =>
         _timer!.Change(TimeSpan.FromMilliseconds(Math.Ceiling(_step!.Remaining.TotalMilliseconds)), Timeout.InfiniteTimeSpan);
 
+    private static void RetryDeadline(ITimer timer) =>
+        timer.Change(TimeSpan.FromMilliseconds(1), Timeout.InfiniteTimeSpan);
+
     private void OnDeadline(object? state)
+    {
+        var timer = Volatile.Read(ref _timer);
+        if (timer is not null && !loop.Alarm(CheckDeadline)) RetryDeadline(timer);
+    }
+
+    private void CheckDeadline()
     {
         lock (gate)
         {
             // Change/Dispose need not retract an already queued callback.
             if (_step is null) return;
-            Advance();
+            CheckReady();
         }
     }
 
-    private void Publish(Subscription client, ObserverFrame battle, AgentFrame? agent)
+    private void Publish(Subscription client, ObserverFrame battle, AgentFrame? agent, bool claimed = false)
     {
         var restored = client.LastSeen is long seen && client.Player is { } player
             ? journal.Find(seen, player.PlayerId)?.Receipt : null;
+        if (claimed && client.Player is not null) restored ??= _step!.ReceiptFor(client.Player);
         client.LastSeen = null;
         client.Write(new(GameMessageType.State, id, battle.Number, battle, agent?.Ships, agent?.Outcomes,
             Receipt: restored));
-        if (agent is not null && _step is not null)
+        if (agent is not null && _step is not null && !claimed)
             client.Write(new(GameMessageType.Request, id, battle.Number,
                 RemainingMs: (long)Math.Ceiling(_step.Remaining.TotalMilliseconds),
                 Receipt: _step.ReceiptFor(client.Player!)));
@@ -73,7 +84,6 @@ internal sealed class GameRoute(object gate, LocalParticipation service, GameCha
 
     internal TickResult AdvanceLocal(LocalOrder[] orders)
     {
-        if (_step is not null) throw new InvalidOperationException("A network step is already open.");
         var tick = service.Games.Advance(id, orders);
         Broadcast(service.Observe(id));
         return tick;
@@ -81,13 +91,22 @@ internal sealed class GameRoute(object gate, LocalParticipation service, GameCha
 
     private void Receive(Subscription client, GameReply? reply)
     {
-        if (!counters.TryEnter(ref _inputDepth, options.InputCapacity))
+        void Busy() => client.Write(new(GameMessageType.Error, id, Volatile.Read(ref _published), Code: "busy"));
+        if (!counters.TryEnter(ref _inputDepth, options))
         {
-            client.Write(new(GameMessageType.Error, id, Volatile.Read(ref _published), Code: "busy"));
+            Busy();
             return;
         }
-        try { Process(client, reply); }
-        finally { counters.Leave(ref _inputDepth); }
+        var result = loop.Post(() =>
+        {
+            try { Process(client, reply); }
+            finally { counters.Leave(ref _inputDepth); }
+        });
+        if (result == PostResult.Posted) return;
+        counters.Leave(ref _inputDepth);
+        ObjectDisposedException.ThrowIf(result == PostResult.Closed, this);
+        counters.Refuse(BufferLimit.Worker);
+        Busy();
     }
 
     private void Process(Subscription client, GameReply? reply)
@@ -95,6 +114,7 @@ internal sealed class GameRoute(object gate, LocalParticipation service, GameCha
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(!_clients.Contains(client), client);
+            counters.Delivered();
             void Error(string code) => client.Write(new(GameMessageType.Error, id, service.Observe(id).Number, Code: code));
             if (reply is null) { Error("invalid_reply"); return; }
             if (client.Player is null || reply.GameId != id) { Error("forbidden"); return; }
@@ -105,50 +125,97 @@ internal sealed class GameRoute(object gate, LocalParticipation service, GameCha
                 else if (previous.Reply != reply) Error("conflict");
                 else
                 {
+                    counters.Repeat();
                     client.Write(new(GameMessageType.Receipt, id, reply.Step, Receipt: previous.Receipt));
                 }
                 return;
             }
 
-            ReplyDecision decision;
-            try { decision = _step.Receive(client.Player, reply); }
+            var limit = BufferLimit.Commands;
+            bool Reserve()
+            {
+                limit = BufferLimit.Ready;
+                return loop.ReserveStep(id);
+            }
+            ReplyDecision? decision;
+            try { decision = _step.TryReceive(client.Player, reply, Reserve); }
             catch (FormatException) { Error("invalid_reply"); return; }
             catch (UnauthorizedAccessException) { Error("forbidden"); return; }
+            if (decision is null)
+            {
+                counters.Refuse(limit);
+                Error("busy");
+                return;
+            }
             if (decision.Status == ReplyStatus.Accepted)
             {
                 // Still under the same gate as the receiver's seat reservation.
-                if (journal.Record(reply, decision)) counters.Accepted();
+                if (journal.Record(reply, decision)) counters.Accepted(_step.AnswerCount);
+                else counters.Repeat();
                 client.Write(new(GameMessageType.Receipt, id, decision.Step, Receipt: decision));
             }
             else Error(decision.Status.ToString().ToLowerInvariant());
-            Advance();
+            CheckReady();
         }
     }
 
-    private void Advance()
+    private void CheckReady()
     {
         try
         {
-            var battle = service.AdvanceStep(_step!);
-            if (battle is null)
+            if (_queued) return;
+            if (_step!.Poll() != StepState.Ready)
             {
                 Schedule();
                 return;
             }
-            journal.Published(battle.Number);
-            if (battle.Outcome.IsFinished) StopStep();
-            else Open();
-            Broadcast(battle);
+            // A silent game has no receipt reservation. Retry its deadline without
+            // growing a second queue or taking a slot from an admitted game.
+            if (!loop.ReserveStep(id))
+            {
+                RetryDeadline(_timer!);
+                return;
+            }
+            _queued = true;
+            loop.Ready(id, _step.AllAnswered ? DispatchReason.Answers : DispatchReason.Deadline,
+                this, _step.Window - _step.Remaining);
         }
-        catch (Exception error)
+        catch (Exception error) { Fail(error); }
+    }
+
+    void ICommand.Execute()
+    {
+        lock (gate)
         {
-            System.Diagnostics.Trace.TraceError("Game {0} stopped during step processing. {1}", id, error);
-            Close();
+            try
+            {
+                var battle = loop.IsScheduled ? service.AdvanceStepCommand(_step!) : service.AdvanceStep(_step!);
+                if (battle is null)
+                {
+                    // Keep the reservation through every yield, including duplicate replies and alarms.
+                    loop.Ready(id, DispatchReason.Continuation, this);
+                    return;
+                }
+                _queued = false;
+                loop.Release(id);
+                journal.Published(battle.Number);
+                if (battle.Outcome.IsFinished) StopStep();
+                else Open();
+                Broadcast(battle);
+            }
+            catch (Exception error) { Fail(error); }
         }
+    }
+
+    private void Fail(Exception error)
+    {
+        System.Diagnostics.Trace.TraceError("Game {0} stopped during step processing. {1}", id, error);
+        Close();
     }
 
     private void StopStep()
     {
+        loop.Release(id);
         _step = null;
         _timer?.Dispose();
         _timer = null;

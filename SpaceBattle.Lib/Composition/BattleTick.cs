@@ -53,10 +53,41 @@ internal sealed class BattleTick
 {
     private readonly Queue<LocalOrder> _pending = new();
     private readonly List<ICommand> _events = [];
+    internal readonly Queue<ICommand> Queue = new();
+    private int _capacity = int.MaxValue;
+    private int _reserved;
+    private Action<int> _observe = _ => { };
+
+    internal void Limit(int capacity, Action<int> observe)
+    {
+        _capacity = capacity;
+        _observe = observe;
+    }
+
+    private int Depth => Queue.Count + _events.Count + _pending.Count + _reserved;
+
+    // Skip uses only a participant seat. Stop cancels an existing repeat, even at capacity.
+    internal bool TryReserve(PlayerOrder? order, Func<bool> reserveReady)
+    {
+        var cost = order is null or { Action: "Stop" } ? 0 : 1;
+        if (Depth + cost > _capacity || !reserveReady()) return false;
+        _reserved += cost;
+        _observe(Depth);
+        return true;
+    }
+
+    internal void RequireSpace(int count)
+    {
+        if (count > _capacity - Depth) throw new OrderRejectedException("Game command queue is full.");
+        _observe(Depth + count);
+    }
+
     private readonly HashSet<object> _moved = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, ICommand> _continuedMoves = new(ReferenceEqualityComparer.Instance);
     private ContactFrame? _frame;
-    private bool _executing;
+    private IEnumerator<Action>? _commands;
+    private ICommand _execution = null!;
+    private bool _running;
     internal bool Stopped { get; private set; }
     private BattleChange? _readyChange;
     private readonly Dictionary<object, Guid> _readyIds = new(ReferenceEqualityComparer.Instance);
@@ -75,6 +106,7 @@ internal sealed class BattleTick
 
     internal void Initialize()
     {
+        _execution = Ioc.Resolve<ICommand>("Battle.Execution", (Action)(() => _commands!.Current()));
         ContactReactions.Current.Validate(PreparedCollisions.Current);
         if (PreparedCollisions.Current is { } geometry)
             foreach (var item in RegisterIoCDependencyGameRegistry.Registry().Values)
@@ -123,7 +155,7 @@ internal sealed class BattleTick
 
     internal void RecordRepeat(object target, string action, ICommand shell, bool executed)
     {
-        if (!_executing) return;
+        if (_commands is null) return;
         _readyChange = executed ? new BattleChange(BattleChangeKind.Ready, _readyIds[target], action) : null;
         if (!IsMovement(action)) return;
         if (executed)
@@ -157,12 +189,14 @@ internal sealed class BattleTick
     {
         if (Stopped)
             throw new InvalidOperationException("The battle is stopped.");
-        if (_executing) throw new InvalidOperationException("Tick already in progress.");
+        if (_commands is not null) throw new InvalidOperationException("Tick already in progress.");
     }
 
     internal void Schedule(ICommand action)
     {
-        CheckActive();
+        // A signal during a suspended tick belongs to the next batch.
+        if (_running || Stopped) CheckActive();
+        RequireSpace(1);
         _events.Add(action);
     }
 
@@ -180,86 +214,127 @@ internal sealed class BattleTick
     private Exception? ExecuteStep(ICommand command, IDictionary<string, object>? moving) =>
         Game.ExecuteCommand(command, () => ExecuteAction(moving, command.Execute));
 
-    internal TickResult Advance(IEnumerable<LocalOrder> orders)
+    // Only the owner may resume a tick. No IoC scope or transaction spans a yield.
+    internal TickResult? Advance(LocalOrder[]? orders, bool single)
     {
-        CheckActive();
-        var incoming = orders.ToArray();
-        var previous = Published;
-        Time = previous.Number + 1;
-        _hits = [];
-        _executing = true;
+        if (orders is not null)
+        {
+            CheckActive();
+            // Network orders already reserved a slot at admission.
+            RequireSpace(orders.Count(o => o.Receipt is null && o.Action != "Stop"));
+        }
+        if (_running) throw new InvalidOperationException("Tick already in progress.");
+        _running = true;
         try
         {
-            var queue = Ioc.Resolve<Queue<ICommand>>("Game.Queue");
-            var ready = queue.Count;
-            var registry = RegisterIoCDependencyGameRegistry.Registry();
-            foreach (var pair in registry) _readyIds[pair.Value] = pair.Key;
-            Ioc.Resolve<ICommand>("Battle.Snapshot").Execute();
-            var initial = Ioc.Resolve<Dictionary<Guid, Vector>>("Collision.Snapshot");
-            var outcomes = new List<OrderOutcome>();
-            var batch = _pending.Concat(incoming).ToArray();
-            _frame = new ContactFrame(initial, batch.Length + _events.Count + BeforeRepeats.Count + ready + AfterRepeats.Count);
-            _pending.Clear();
-            foreach (var order in batch)
+            if (orders is not null)
             {
+                _commands = Phases(orders);
+                // Even an empty turn has a contact command.
+                _commands.MoveNext();
+            }
+            do
+            {
+                _execution.Execute();
+                if (!_commands!.MoveNext())
+                {
+                    EndTick();
+                    return Published;
+                }
+            } while (!single);
+            return null;
+        }
+        catch
+        {
+            Stopped = true;
+            EndTick();
+            throw;
+        }
+        finally { _running = false; }
+    }
+
+    private void EndTick()
+    {
+        _commands!.Dispose();
+        _commands = null;
+        _reserved = 0;
+        _moved.Clear();
+        _readyIds.Clear();
+        _continuedMoves.Clear();
+        _frame = null;
+        Time = Published.Number;
+    }
+
+    private IEnumerator<Action> Phases(LocalOrder[] incoming)
+    {
+        Time = Published.Number + 1;
+        _hits = [];
+        var queue = Ioc.Resolve<Queue<ICommand>>("Game.Queue");
+        var ready = queue.Count;
+        var registry = RegisterIoCDependencyGameRegistry.Registry();
+        foreach (var pair in registry) _readyIds[pair.Value] = pair.Key;
+        Ioc.Resolve<ICommand>("Battle.Snapshot").Execute();
+        var initial = Ioc.Resolve<Dictionary<Guid, Vector>>("Collision.Snapshot");
+        var outcomes = new List<OrderOutcome>();
+        var batch = _pending.Concat(incoming).ToArray();
+        var events = _events.ToArray();
+        _reserved = batch.Count(o => o.Action != "Stop") + events.Length;
+        _events.Clear();
+        _frame = new ContactFrame(initial, batch.Length + events.Length + BeforeRepeats.Count + ready + AfterRepeats.Count);
+        _pending.Clear();
+        foreach (var order in batch)
+            yield return () =>
+            {
+                if (order.Action != "Stop") _reserved--;
                 _frame.NextStep();
                 outcomes.Add(ExecuteOrder(order, registry));
-            }
+            };
 
-            void RunScheduled(List<ICommand> commands)
-            {
-                foreach (var scheduled in commands)
-                {
-                    _frame.NextStep();
-                    ExecuteStep(scheduled, null);
-                }
-            }
+        void Scheduled(ICommand command)
+        {
+            _frame.NextStep();
+            ExecuteStep(command, null);
+        }
 
-            if (!_outcome.IsFinished)
-            {
-                RunScheduled(_events);
-                RunScheduled(BeforeRepeats);
-            }
-            _events.Clear();
+        if (!_outcome.IsFinished)
+        {
+            foreach (var command in events)
+                yield return () => { _reserved--; Scheduled(command); };
+            foreach (var command in BeforeRepeats)
+                yield return () => Scheduled(command);
+        }
 
-            for (var i = 0; i < ready && !_outcome.IsFinished; i++)
+        for (var i = 0; i < ready && !_outcome.IsFinished; i++)
+            yield return () =>
             {
                 _frame.NextStep();
                 var command = queue.Dequeue();
                 _readyChange = new BattleChange(BattleChangeKind.Ready);
                 if (Game.ExecuteCommand(command) is null && _readyChange is { } change)
                     CheckOutcome(change);
-            }
+            };
 
-            if (!_outcome.IsFinished)
+        if (!_outcome.IsFinished)
+        {
+            foreach (var command in AfterRepeats)
+                yield return () => Scheduled(command);
+            yield return () =>
             {
-                RunScheduled(AfterRepeats);
                 _hitReported = false;
                 Ioc.Resolve<ICommand>("Battle.Contacts", initial, _frame).Execute();
-                if (!_outcome.IsFinished)
-                    foreach (var cleanup in AfterContacts) ExecuteStep(cleanup, null);
-                if (!_hitReported) CheckOutcome(new BattleChange(BattleChangeKind.Contacts));
-            }
+            };
+            if (!_outcome.IsFinished)
+                foreach (var cleanup in AfterContacts) yield return () => ExecuteStep(cleanup, null);
+            if (!_hitReported) CheckOutcome(new BattleChange(BattleChangeKind.Contacts));
+        }
 
-            if (_outcome.IsFinished)
-            {
-                for (var i = 0; i < outcomes.Count; i++)
-                    if (outcomes[i].Status == OrderStatus.Deferred)
-                        outcomes[i] = outcomes[i] with { Status = OrderStatus.Rejected, Error = FinishedError() };
-            }
-            Publish(new TickResult(Time, _outcome, outcomes, _hits, _frame.Report));
-            return Published;
-        }
-        catch { Stopped = true; throw; }
-        finally
+        if (_outcome.IsFinished)
         {
-            _moved.Clear();
-            _readyIds.Clear();
-            _continuedMoves.Clear();
-            _frame = null;
-            Time = Published.Number;
-            _executing = false;
+            for (var i = 0; i < outcomes.Count; i++)
+                if (outcomes[i].Status == OrderStatus.Deferred)
+                    outcomes[i] = outcomes[i] with { Status = OrderStatus.Rejected, Error = FinishedError() };
         }
+        Publish(new TickResult(Time, _outcome, outcomes, _hits, _frame.Report));
     }
 
     internal void Close()

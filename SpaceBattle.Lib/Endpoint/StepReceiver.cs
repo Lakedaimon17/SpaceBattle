@@ -42,6 +42,8 @@ public sealed class StepReceiver
 
     public Guid GameId { get; }
     public long Number { get; }
+    public bool AllAnswered => _missing == 0;
+    public int AnswerCount => _answers.Length - _missing;
     public TimeSpan Window { get; }
     public TimeSpan Remaining => TimeSpan.FromTicks(Math.Max(0, (Window - _clock.GetElapsedTime(_start)).Ticks));
 
@@ -78,7 +80,12 @@ public sealed class StepReceiver
         return _state;
     }
 
-    public ReplyDecision Receive(PlayerContext context, GameReply reply)
+    public ReplyDecision Receive(PlayerContext context, GameReply reply) =>
+        TryReceive(context, reply, static () => true)
+            ?? throw new InvalidOperationException("Game command queue is full.");
+
+    // Null means the owner could not reserve work. The seat remains available for retry.
+    public ReplyDecision? TryReceive(PlayerContext context, GameReply reply, Func<bool> reserveReady)
     {
         ArgumentNullException.ThrowIfNull(reply);
         var player = _identify(context);
@@ -97,6 +104,7 @@ public sealed class StepReceiver
         var order = _prepare(context, reply);
         // Reading the clock at commit also covers a slow authorization check.
         if (Poll() != StepState.Waiting) return Decide(ReplyStatus.Closed);
+        if (!_tick.TryReserve(order, reserveReady)) return null;
         var receipt = Decide(ReplyStatus.Accepted);
         _answers[seat] = new StepAnswer(player, reply, order, receipt);
         if (--_missing == 0) _state = StepState.Ready;
