@@ -2,6 +2,17 @@
 {
     public static class CollisionDetector
     {
+        internal static bool CheckPair(CollisionTable? table,
+            IDictionary<string, object>? a, Vector startA, Vector endA,
+            IDictionary<string, object> b, Vector startB, Vector endB, string? type)
+        {
+            if (table != null)
+                return table.Query(table.Path(a!, startA, endA), table.Path(b, startB, endB)).HasValue;
+            var first = Ioc.Resolve<IReadOnlyList<Circle>>("Collision.Shape", type!);
+            var second = Ioc.Resolve<IReadOnlyList<Circle>>("Collision.Shape", b["Type"]);
+            return CheckCollision(startA, endA, first, startB, endB, second);
+        }
+
         public static bool CheckCollision(
             Vector start1, Vector end1, IReadOnlyList<Circle> circles1,
             Vector start2, Vector end2, IReadOnlyList<Circle> circles2,

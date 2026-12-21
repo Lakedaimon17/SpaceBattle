@@ -22,7 +22,10 @@ public sealed class PositionSnapshot
     internal static Action CaptureMovement(IMovingObject moving)
     {
         var previous = new Vector(moving.Position.Coordinates);
-        return () => moving.Position = previous;
+        return () =>
+        {
+            if (moving.Position != previous) moving.Position = previous;
+        };
     }
 
     internal static void RegisterReader() =>

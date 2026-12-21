@@ -11,20 +11,25 @@ public class RotateCommand : ICommand
 
     public void Execute()
     {
-        if (RotatingObject.Angle == null)
+        var angle = RotatingObject.Angle;
+        if (angle == null)
         {
             throw new InvalidOperationException("Cannot get angle");
         }
 
-        if (RotatingObject.AngularVelocity == null)
+        var velocity = RotatingObject.AngularVelocity;
+        if (velocity == null)
         {
             throw new InvalidOperationException("Cannot get angular velocity");
         }
 
+        if (angle.GridSize != velocity.GridSize)
+            throw new OrderRejectedException("Incompatible angle grids.");
         try
         {
-            RotatingObject.Angle = RotatingObject.Angle + RotatingObject.AngularVelocity;
+            RotatingObject.Angle = angle + velocity;
         }
+        catch (OrderRejectedException) { throw; }
         catch
         {
             throw new InvalidOperationException("Cannot change angle");

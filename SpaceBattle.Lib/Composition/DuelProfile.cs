@@ -11,13 +11,17 @@ internal static class DuelProfile
     {
         Register("Battle.ObserveFleets", _ => new Callback(ObserveFleets));
         Register("Battle.Snapshot", _ => new SnapshotPositionsCommand());
+        Register("Battle.Geometry", _ => null!);
+        Register("Battle.CellSize", _ => 2.0);
+        Register("Battle.Velocity.Prepare", args =>
+            VelocityChanges.Prepare((IDictionary<string, object>)args[0], (Vector)args[1]));
         MacroSpecifications.RegisterCommon();
         Register("Battle.IsMovement", args => Equals(args[0], "Move"));
         Register("Commands.Start", args => Ioc.Resolve<ICommand>("Actions.Start", args));
         Register("Commands.Stop", args => Ioc.Resolve<ICommand>("Actions.Stop", args));
         Register("Battle.Contacts", args => new Callback(() => Contacts((ContactFrame)args[1])));
         Register("Actions.Capture", args => ((CommandInjectableCommand)args[0]).Capture());
-        Register("Battle.Hit", args => new DestroyObjectsCommand((Guid)args[0], (Guid)args[1], CaptureRemoval));
+        Register("Battle.Hit", args => new DestroyObjectsCommand((Guid)args[0], (Guid)args[1]));
         Register("Battle.Survival.TargetType", _ => "Ship");
         Register("Battle.Participants", _ => InferParticipants());
         Register("Battle.Victory", _ => (Func<string?>)Winner);
@@ -42,8 +46,17 @@ internal static class DuelProfile
     private static IEnumerable<KeyValuePair<Guid, IDictionary<string, object>>> Ships() =>
         Registry().Where(pair => Equals(pair.Value.ObjectType(), "Ship"));
 
-    private static object? ObjectType(this IDictionary<string, object> item) =>
+    internal static object? ObjectType(this IDictionary<string, object> item) =>
         item.TryGetValue("Type", out var type) ? type : null;
+
+    internal static void ValidateAppearance(IDictionary<string, object> item)
+    {
+        if (PreparedCollisions.Current is { } geometry)
+            geometry.Validate(item);
+        else if (item.ObjectType() is "Projectile" &&
+                 Ships().Any(ship => PositionSnapshot.Read(ship.Value)?.Dimension != 2))
+            throw new OrderRejectedException("The duel requires two-dimensional targets.");
+    }
 
     private static IEnumerable<IDictionary<string, object>> SurvivalAssets()
     {
@@ -109,42 +122,32 @@ internal static class DuelProfile
         };
     }
 
+    internal static object? ShipOwner(IDictionary<string, object> ship) =>
+        ship.TryGetValue("Owner", out var player) ? player : Participants().GetValueOrDefault(FleetOf(ship));
+
     private static void Contacts(ContactFrame frame)
     {
+        if (frame.Report != null) return;
+        var rules = ContactReactions.Current;
+        var geometry = PreparedCollisions.Current;
         var registry = Registry();
-        var ships = Ships().ToArray();
-        var contacts = new List<(double Time, Guid Shot, Guid Target,
-            IDictionary<string, object> Projectile, IDictionary<string, object> Ship)>();
-        foreach (var shot in registry.Where(pair => Equals(pair.Value.ObjectType(), "Projectile")))
+        var objects = registry.ToDictionary();
+        var scene = new CollisionScene(frame, geometry, Ioc.Resolve<double>("Battle.CellSize"));
+        // Unconfigured duels can contain non-spatial assets and ships without a collision shape.
+        if (objects.Count > 1)
         {
-            foreach (var ship in ships)
-            {
-                var owner = ship.Value.TryGetValue("Owner", out var player)
-                    ? player : Participants().GetValueOrDefault(FleetOf(ship.Value));
-                if (Equals(owner, shot.Value["Owner"])) continue;
-                var end = PositionSnapshot.Read(shot.Value)!;
-                var target = PositionSnapshot.Read(ship.Value)!;
-                var time = CollisionDetector.FirstContact(frame.Start(shot.Key, ship.Key), end, Shape(shot.Value),
-                    frame.Start(ship.Key, shot.Key), target, Shape(ship.Value));
-                if (time.HasValue) contacts.Add((time.Value, shot.Key, ship.Key, shot.Value, ship.Value));
-            }
+            var shooters = objects.Values.Where(o => o.ObjectType() is "Projectile")
+                .Select(o => o["Owner"]).ToHashSet();
+            foreach (var (id, item) in objects)
+                if (geometry != null || rules.HasPairs && item.ContainsKey("Radius") || item.ObjectType() is "Projectile" ||
+                    item.ObjectType() is "Ship" && shooters.Any(owner => !Equals(owner, ShipOwner(item))))
+                    scene.Add(id, item, PositionSnapshot.Read(item)!, Shape);
         }
-
+        frame.Report = scene.Detect();
         var tick = Ioc.Resolve<BattleTick>("Battle.Tick");
-        var spent = new HashSet<Guid>();
-        foreach (var hit in contacts.OrderBy(contact => contact.Time))
-        {
-            if (!ReferenceEquals(registry.GetValueOrDefault(hit.Shot), hit.Projectile) ||
-                !ReferenceEquals(registry.GetValueOrDefault(hit.Target), hit.Ship) ||
-                spent.Contains(hit.Shot)) continue;
-            var reaction = Ioc.Resolve<ICommand>("Battle.Hit", hit.Shot, hit.Target);
-            if (Game.ExecuteCommand(reaction) != null) continue;
-            spent.Add(hit.Shot);
-            if (tick.CommitHit(hit.Shot, hit.Target)) break;
-        }
+        new ContactGroups(tick, rules, objects).Execute(frame.Report.Contacts);
     }
 
     private static Circle[] Shape(IDictionary<string, object> item) =>
         [new Circle(new Vector(0, 0), (double)item["Radius"])];
-
 }

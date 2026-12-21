@@ -2,30 +2,28 @@ namespace SpaceBattle.Lib;
 
 public class Angle
 {
-    public static int Denominator { get; set; }
-
     public int GridSize { get; }
 
-    public int Numerator { get; set; }
+    public int Numerator { get; }
 
     public Angle(int numerator, int denominator)
     {
-        Denominator = denominator; // Compatibility with callers reading the last constructed grid.
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(denominator);
         GridSize = denominator;
 
-        Numerator = ((numerator % GridSize) + GridSize) % GridSize;
+        Numerator = (int)(((long)numerator % GridSize + GridSize) % GridSize);
     }
 
     public static Angle operator +(Angle a, Angle b)
     {
-        return new Angle(a.Numerator + b.Numerator, a.GridSize);
+        if (a.GridSize != b.GridSize)
+            throw new InvalidOperationException("Incompatible angle grids.");
+        return new Angle((int)(((long)a.Numerator + b.Numerator) % a.GridSize), a.GridSize);
     }
 
     public override bool Equals(object? obj)
     {
-        return obj != null
-                && obj is Angle otherAngle
-                && Numerator == otherAngle.Numerator;
+        return obj is Angle other && Numerator == other.Numerator && GridSize == other.GridSize;
     }
 
     public static bool operator ==(Angle? a, Angle? b)
@@ -48,7 +46,7 @@ public class Angle
         return !(a == b);
     }
 
-    public override int GetHashCode() => Numerator.GetHashCode();
+    public override int GetHashCode() => HashCode.Combine(Numerator, GridSize);
 
     public static implicit operator double(Angle angle)
     {

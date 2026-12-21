@@ -9,21 +9,11 @@ namespace SpaceBattle.Tests;
 
 public class FireCommandTests : ScopedTest
 {
-    private readonly int _previousDenominator;
-    
     public FireCommandTests()
     {
-        _previousDenominator = Angle.Denominator; // сохраняем
-        Angle.Denominator = 8;
         new RegisterIoCDependencyFireCommand().Execute();
         Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Receiver", (object[] _) => new Mock<ICommandReceiver>().Object).Execute();
         Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Registry.Delete", (object[] _) => new EmptyCommand()).Execute();
-    }
-
-    public override void Dispose()
-    {
-        Angle.Denominator = _previousDenominator;
-        base.Dispose();
     }
 
     [Fact]

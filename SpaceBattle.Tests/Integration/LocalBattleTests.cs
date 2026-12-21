@@ -400,15 +400,17 @@ public class LocalBattleTests : ScopedTest
         Assert.Equal(0, _games.State(_b).Number);
     }
 
-    [Fact]
-    public void SecondShotSkipsAShipAlreadyDestroyedByFirstShot()
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public void OnlySimultaneousShotsAreBothConsumed(bool together, int remaining)
     {
         Create(_a);
-        _games.Advance(_a, Order("Rotate"), Order("Fire"), Order("Fire"));
-        _games.Advance(_a);
+        _games.Advance(_a, together ? [Order("Rotate"), Order("Fire"), Order("Fire")] : [Order("Rotate"), Order("Fire")]);
+        _games.Advance(_a, together ? [] : [Order("Fire")]);
         var end = _games.Advance(_a);
         Assert.Equal("A", end.Winner);
-        Assert.Equal(2, end.Positions.Count);
+        Assert.Equal(remaining, end.Positions.Count);
         Assert.DoesNotContain(_target, end.Positions.Keys);
     }
 
@@ -516,6 +518,10 @@ public class LocalBattleTests : ScopedTest
         var move = new LocalOrder("B", "Move", _target);
         var fire = Order("Fire");
         var result = _games.Advance(_a, fireFirst ? [fire, move] : [move, fire]);
+        if (fireFirst)
+            Assert.Equal(687_500, Assert.Single(result.Collisions!.Contacts).Time); // 1/2 + 1/2 × 3/8
+        else
+            Assert.Empty(result.Collisions!.Contacts);
         Assert.Equal(fireFirst ? "A" : null, result.Winner);
         Assert.Equal(!fireFirst, result.Positions.ContainsKey(_target));
     }

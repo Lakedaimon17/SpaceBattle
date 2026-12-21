@@ -9,9 +9,22 @@ internal static class LocalGameComposition
     internal static void Register(string key, Func<object[], object> factory) =>
         Ioc.Resolve<App.ICommand>("IoC.Register", key, factory).Execute();
 
-    private sealed class QueueReceiver(Queue<ICommand> queue) : ICommandReceiver
+    private sealed class QueueReceiver(Queue<ICommand> queue, ActionJournal journal) : ICommandReceiver
     {
-        public void Receive(ICommand command) => queue.Enqueue(command);
+        public void Receive(ICommand command)
+        {
+            var index = queue.Count;
+            journal.Record(() =>
+            {
+                var count = queue.Count;
+                for (var i = 0; i < count; i++)
+                {
+                    var queued = queue.Dequeue();
+                    if (i != index || !ReferenceEquals(command, queued)) queue.Enqueue(queued);
+                }
+            });
+            queue.Enqueue(command);
+        }
     }
 
     internal static void RegisterCommon()
@@ -19,41 +32,58 @@ internal static class LocalGameComposition
         Register("Game.Action.Key", args => $"Commands.{args[0]}");
         Register("Game.Action.Permission", args => args[0] is "Start"
             ? $"Start.{ReadActionName((object[])args[1], 0)}" : (string)args[0]);
+        Register("Authorization.AdditionalTargets", _ => (Action<LocalOrder>)(_ => { }));
+        Register("Battle.Completed", _ => (Action<TickResult>)(_ => { }));
         PositionSnapshot.RegisterReader();
         DuelProfile.RegisterCommon();
-        AdapterRegistration.Register();
-        new RegisterIoCDependencyMoveCommand().Execute();
-        new RegisterIoCDependencyRotateCommand().Execute();
+        ActionEffects.RegisterCommon();
+        var generator = AdapterRegistration.CreateGenerator();
+        Register("CodeGeneration", _ => generator);
+        AdapterRegistration.RegisterCommands(generator);
+        FuelMovement.RegisterDefaults();
         new RegisterIoCDependencyMacroCommand().Execute();
         RegisterIoCDependencyMacroMoveRotate.Register(key => Ioc.Resolve<string[]>("Game.Macro.Steps", key));
         new RegisterIoCDependencySendCommand().Execute();
         new RegisterDependencyCommandInjectableCommand().Execute();
-        new RegisterIoCDependencyActionsStart((target, action, shell, executed) =>
-            Ioc.Resolve<BattleTick>("Battle.Tick").RecordRepeat(target, action, shell, executed)).Execute();
+        static BattleTick Tick() => Ioc.Resolve<BattleTick>("Battle.Tick");
+        new RegisterIoCDependencyActionsStart(Tick).Execute();
         RegisterIoCDependencyActionsStop.Register(inactive => new Callback(() =>
         {
             inactive.Execute();
-            Ioc.Resolve<BattleTick>("Battle.Tick").SkipCancelledRepeat();
-        }));
+            Tick().SkipCancelledRepeat();
+        }), () => Tick().Journal);
         new RegisterIoCDependencyFireCommand().Execute();
         new RegisterIoCDependencyAuthCheck().Execute();
         RegisterIoCDependencyGameRegistry.RegisterOperations((id, item) =>
-            Ioc.Resolve<BattleTick>("Battle.Tick").ObjectAppearing(id, item));
+        {
+            DuelProfile.ValidateAppearance(item);
+            Tick().ObjectAppearing(id, item);
+        }, () => Tick().Journal);
 
         Ioc.Resolve<App.ICommand>("IoC.Register", "Authorization.GetPermissions",
             (object[] _) => new Dictionary<string, IEnumerable<string>>()).Execute();
-        Ioc.Resolve<App.ICommand>("IoC.Register", "ExceptionHandler",
-            (object[] args) => new RethrowCommand((Exception)args[0])).Execute();
+        Register("ExceptionHandler", args => args[0] is OrderRejectedException
+            ? Ioc.Resolve<ICommand>("Commands.Empty") : new RethrowCommand((Exception)args[0]));
         Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Order", (Func<object[], object>)BuildOrder).Execute();
     }
 
     internal static void RegisterGameState()
     {
         DuelProfile.RegisterState();
+        var preparation = new StepPreparation();
+        Register("Actions.Preparation", _ => preparation);
         RegisterIoCDependencyGameRegistry.RegisterStorage();
         new PositionSnapshot().RegisterState();
+        var tick = Ioc.Resolve<BattleTick>("Battle.Tick");
+        Register("Battle.Time", _ => tick.Time);
+        Register("Battle.BeforeRepeats", _ => (Action<ICommand>)tick.BeforeRepeats.Add);
+        Register("Battle.AfterRepeats", _ => (Action<ICommand>)tick.AfterRepeats.Add);
+        Register("Battle.AfterContacts", _ => (Action<ICommand>)tick.AfterContacts.Add);
+        var reactions = new ReactionRules();
+        Register("Battle.Reactions", _ => reactions);
+        Register("Game.Action.RecordUndo", _ => (Action<Action>)tick.Journal.Record);
         var queue = new Queue<ICommand>();
-        var receiver = new QueueReceiver(queue);
+        var receiver = new QueueReceiver(queue, tick.Journal);
         Register("Game.Queue.Receiver", _ => receiver);
         Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Queue", (object[] _) => queue).Execute();
         Action<ICommand> withdraw = shell =>
@@ -66,7 +96,6 @@ internal static class LocalGameComposition
             }
         };
         Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Queue.Withdraw", (object[] _) => withdraw).Execute();
-        var tick = Ioc.Resolve<BattleTick>("Battle.Tick");
         Register("Game.Queue.Count", _ => (Func<int>)(() => tick.Stopped ? 0 : queue.Count));
         Ioc.Resolve<App.ICommand>("IoC.Register", "Game.Queue.Take", (object[] _) => queue.Dequeue()).Execute();
     }
@@ -78,12 +107,31 @@ internal static class LocalGameComposition
         var objectId = (Guid)args[2];
         var parameters = (object[])args[3];
 
+        var target = OrderTarget(participant, action, objectId, parameters);
+        return ResolveAction(action, target, parameters);
+    }
+
+    // Check the entire incoming batch without constructing commands ahead of their turn.
+    internal static void CheckOrder(LocalOrder order)
+    {
+        OrderTarget(order.Participant, order.Action, order.ObjectId, order.Parameters);
+        Ioc.Resolve<Action<LocalOrder>>("Authorization.AdditionalTargets")(order);
+    }
+
+    private static IDictionary<string, object> OrderTarget(string participant, string action, Guid objectId,
+        object[] parameters)
+    {
         var permission = Ioc.Resolve<string>("Game.Action.Permission", action, parameters);
+        return AuthorizedTarget(participant, permission, objectId);
+    }
+
+    internal static IDictionary<string, object> AuthorizedTarget(string participant, string permission, Guid objectId)
+    {
         new AuthCommand(participant, permission, objectId.ToString()).Execute();
         var target = Ioc.Resolve<IDictionary<string, object>>("Game.Registry.GetObject", objectId);
         if (target.TryGetValue("Owner", out var owner) && !Equals(owner, participant))
             throw new UnauthorizedAccessException("Only the owner can issue orders to this object.");
-        return ResolveAction(action, target, parameters);
+        return target;
     }
 
     internal static object[] ActionArguments(object[] args)
@@ -104,7 +152,8 @@ internal static class LocalGameComposition
         if (key != $"Commands.{action}" && Ioc.Resolve<bool>("Game.Factory.Moves", key)
             && !Ioc.Resolve<bool>("Battle.IsMovement", action))
             throw new InvalidOperationException($"Action {action} must declare movement for {key}.");
-        return Ioc.Resolve<ICommand>(key, [target, .. parameters]);
+        var command = Ioc.Resolve<ICommand>(key, [target, .. parameters]);
+        return Ioc.Resolve<ICommand>("Game.Action.Decorate", target, action, command);
     }
 
     private sealed class RethrowCommand(Exception error) : ICommand

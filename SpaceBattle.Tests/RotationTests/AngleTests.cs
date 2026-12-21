@@ -5,6 +5,21 @@ namespace SpaceBattle.Tests;
 public class AngleTests
 {
     [Fact]
+    public void GridBelongsToEachValue()
+    {
+        var eighth = new Angle(1, 8);
+        Assert.NotEqual(eighth, new Angle(1, 16));
+        Assert.NotEqual(eighth, new Angle(1, 4));
+        Assert.Equal(8, eighth.GridSize);
+        Assert.Throws<InvalidOperationException>(() => eighth + new Angle(1, 4));
+        Assert.Equal(eighth, new Angle(7, 8) + new Angle(2, 8));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Angle(0, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Angle(1, -8));
+        var large = new Angle(-1, int.MaxValue);
+        Assert.Equal(int.MaxValue - 2, (large + large).Numerator);
+    }
+
+    [Fact]
     public void Add_TwoAngles_ReturnsNormalizedAngle()
     {
         var a = new Angle(5, 8);
